@@ -22,7 +22,8 @@ export function evaluateCoupon(coupon, context) {
   if (coupon.cities?.length && !coupon.cities.includes(String(context.city || "").toLowerCase())) return fail("city", "Not valid in your city");
   if (coupon.segment && !(context.segmentIds || []).includes(String(coupon.segment))) return fail("segment", "This offer is not available to you");
   if (coupon.paymentMethods?.length && context.paymentMethod && !coupon.paymentMethods.includes(context.paymentMethod)) {
-    return fail("payment_method", `Pay with ${coupon.paymentMethods.join(" / ")} to use this offer`);
+    const names = { upi: "UPI", card: "Card", netbanking: "Net banking", wallet: "Wallet", cod: "Cash on delivery" };
+    return fail("payment_method", `Pay with ${coupon.paymentMethods.map((m) => names[m] || m).join(" or ")} to use this offer`);
   }
   if (coupon.minOrderPaise > 0 && context.itemTotalPaise < coupon.minOrderPaise) {
     return { ...fail("min_order", "Add more to use this offer"), shortByPaise: coupon.minOrderPaise - context.itemTotalPaise };

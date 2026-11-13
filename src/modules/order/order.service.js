@@ -76,6 +76,39 @@ const istTime = (date) => (date ? IST_TIME.format(new Date(date)).replace(/\bam\
 
 // Order delivered screen: the feedback chips; Cancel order: the reasons sheet.
 export const RATING_TAGS = ["Delicious", "Fresh", "Warm", "On time", "Would reorder"];
+/**
+ * Why an order was cancelled and what happens to the money, in the customer's words. The
+ * same text on Order Details and Live Kitchen (refund timing matches the refund notification).
+ */
+export function cancellationView(order) {
+  if (order.status !== "cancelled") return null;
+  const by = order.cancellation?.by || "system";
+  const reason = order.cancellation?.reason || null;
+  const who = {
+    customer: "You cancelled this order",
+    kitchen: "The kitchen couldn't take this order",
+    admin: "Meal Ji cancelled this order",
+    system: "This order was cancelled automatically",
+  }[by] || "This order was cancelled";
+  const total = order.bill?.grandTotalPaise ?? 0;
+  const rupees = (paise) => `₹${(paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+  let moneyText;
+  if (["pending", "failed", "cod_pending"].includes(order.paymentStatus) || (order.paymentMethod === "cod" && order.paymentStatus !== "cod_collected")) {
+    moneyText = "No payment was taken for this order.";
+  } else if ((order.refundedPaise || 0) > 0 || ["refunded", "partially_refunded"].includes(order.paymentStatus)) {
+    moneyText = `Refund of ${rupees(order.refundedPaise || total)} started. It may take 5-7 working days to reach your account.`;
+  } else {
+    moneyText = `Your refund of ${rupees(total)} will be started shortly. It may take 5-7 working days to reach your account.`;
+  }
+  return {
+    by,
+    reason,
+    note: order.cancellation?.note || null,
+    title: reason ? `${who}: ${reason}` : `${who}.`,
+    moneyText,
+  };
+}
+
 export const CANCEL_REASONS = ["Ordered by mistake", "Taking too long", "Changed my mind", "Wrong address", "Other"];
 
 /** “Today”, “Yesterday”, “4 days ago”, “Last week”, “2 weeks ago”, else the date (IST days). */
@@ -147,7 +180,10 @@ export function toOrder(order, { view = "customer" } = {}) {
     orderId: String(order._id),
     orderNumber: order.orderNumber,
     status: order.status,
-    statusLabel: STATUS_LABELS[order.status] || order.status,
+    // A cancelled paid order says where the money is (past orders list, Order Details).
+    statusLabel: order.status === "cancelled" && order.paymentStatus === "refunded" ? "Cancelled · Refunded"
+      : order.status === "cancelled" && ((order.refundedPaise || 0) > 0 || order.paymentStatus === "partially_refunded") ? "Cancelled · Refund started"
+      : STATUS_LABELS[order.status] || order.status,
     kitchen: { kitchenId: String(order.kitchen?._id || order.kitchen), name: order.kitchenName },
     items: (order.items || []).map((item) => ({
       lineId: item.lineId,
@@ -204,7 +240,7 @@ export function toOrder(order, { view = "customer" } = {}) {
     dispatchedAt: order.dispatchedAt,
     deliveredAt: order.deliveredAt,
     cancelledAt: order.cancelledAt,
-    cancellation: order.cancellation?.by ? order.cancellation : null,
+    cancellation: cancellationView(order),
     chefNote: order.chefNote || null,
     rating: order.rating?.at ? order.rating : null,
     rider: riderView(order),
@@ -704,6 +740,7 @@ export async function liveView(userId, orderId) {
     rider: riderView(order),
     canCancel: customerCanCancel(order, (await resolveSetting("order_policy", { kitchenId: order.kitchen })).values),
     cancelReasons: CANCEL_REASONS,
+    cancellation: cancellationView(order),
     canRate: order.status === "delivered" && !order.rating?.at,
     rating: order.rating?.at ? order.rating : null,
   };
