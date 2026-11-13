@@ -31,6 +31,24 @@ const keyParts = (dateKey) => {
   const [year, month, day] = String(dateKey).split("-").map(Number);
   return { year, month, day };
 };
+/**
+ * Why a day in the week view has no meals, in the customer's words (the app used to call every
+ * such day a Sunday kitchen holiday, even before the plan started).
+ */
+export function offDay(sub, dateKey) {
+  const short = (key) => {
+    const d = keyParts(key);
+    return `${d.day} ${MONTHS[d.month - 1]}`;
+  };
+  if (sub.status === "past_due") return { offReason: "payment_due", offTitle: "Payment due", offText: "Pay the due bill to get your meals again." };
+  if (dateKey < sub.startDate) return { offReason: "before_start", offTitle: "Your plan hasn't started", offText: `Your meals start on ${short(sub.startDate)}.` };
+  if (sub.validTill && dateKey > sub.validTill) return { offReason: "after_end", offTitle: "Plan ended", offText: `Your plan covers meals until ${short(sub.validTill)}.` };
+  if (sub.pause?.startsOn && dateKey >= sub.pause.startsOn && (!sub.pause.resumesOn || dateKey < sub.pause.resumesOn)) {
+    return { offReason: "paused", offTitle: "Plan paused", offText: sub.pause.resumesOn ? `Meals resume on ${short(sub.pause.resumesOn)}.` : "Meals resume when you resume your plan." };
+  }
+  return { offReason: "day_off", offTitle: "Kitchen holiday", offText: `No meals on ${["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"][weekdayOf(dateKey)]} in your plan, and none are deducted.` };
+}
+
 /** “Mon, 28 Sep 2026” */
 export function dayLabel(dateKey) {
   if (!dateKey) return null;
@@ -203,7 +221,10 @@ async function buildDays(sub, slots, dates) {
     return { date, meals };
   });
   const dishes = await dishesOf(perDay.flatMap((day) => day.meals));
-  return perDay.map(({ date, meals }) => ({ date, dateLabel: dayLabel(date), servesToday: servesOn(sub, date) && (!isExtensionDay(sub, date) || meals.length > 0), meals: meals.map((meal) => toMeal(meal, bySlot.get(meal.slot), dishes)) }));
+  return perDay.map(({ date, meals }) => {
+    const servesToday = servesOn(sub, date) && (!isExtensionDay(sub, date) || meals.length > 0);
+    return { date, dateLabel: dayLabel(date), servesToday, ...(servesToday ? {} : offDay(sub, date)), meals: meals.map((meal) => toMeal(meal, bySlot.get(meal.slot), dishes)) };
+  });
 }
 
 /** GET /subscriptions/me/days/:date – every slot of the day with its state. */
