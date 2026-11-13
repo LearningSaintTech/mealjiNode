@@ -60,6 +60,8 @@ export function toSubscription(sub) {
     plan: { planId: String(sub.plan), planCode: plan.planCode, name: plan.name, description: plan.description || plan.subtitle || "", billingMethods: plan.billingMethods || [], pricePaise: plan.pricePaise, cycleDays: plan.cycleDays, cycleLabel: plan.cycleLabel, slots: plan.slots, mealsPerDay: plan.mealsPerDay, maxItemsPerMeal: plan.maxItemsPerMeal, benefits: plan.benefits || [] },
     kitchenId: String(sub.kitchen),
     address: sub.address,
+    // The saved address the plan delivers to (Plan Delivery Address marks it as current).
+    addressId: sub.addressId ? String(sub.addressId) : null,
     billingMethod: sub.billingMethod,
     startDate: sub.startDate,
     cycle: sub.cycle,
