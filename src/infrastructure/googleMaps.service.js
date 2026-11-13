@@ -259,3 +259,32 @@ export async function placeDetails({ placeId, sessionToken }) {
     longitude: place.location?.longitude ?? null,
   };
 }
+
+const ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes";
+
+/**
+ * Road route for a delivery (two-wheeler, live traffic): the encoded line to draw and the
+ * travel time. Null when Google has no route or the call fails; tracking then shows a
+ * straight line and the order's own ETA, so this never fails the screen.
+ */
+export async function roadRoute({ from, to }) {
+  if (!env.googleMapsApiKey) return null;
+  const point = (p) => ({ location: { latLng: { latitude: p.latitude, longitude: p.longitude } } });
+  try {
+    const { data } = await client.post(
+      ROUTES_URL,
+      { origin: point(from), destination: point(to), travelMode: "TWO_WHEELER", routingPreference: "TRAFFIC_AWARE", languageCode: env.googleMapsLanguage || "en", regionCode: env.googleMapsRegion || "in" },
+      { headers: { "X-Goog-Api-Key": env.googleMapsApiKey, "X-Goog-FieldMask": "routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline" } },
+    );
+    const route = data?.routes?.[0];
+    if (!route?.polyline?.encodedPolyline) return null;
+    return {
+      polyline: route.polyline.encodedPolyline,
+      distanceM: route.distanceMeters ?? null,
+      durationSec: route.duration ? Number.parseInt(route.duration, 10) : null,
+    };
+  } catch (error) {
+    logger.warn({ status: error?.response?.status, error: error?.response?.data?.error?.message || error.message }, "Google Maps route lookup failed");
+    return null;
+  }
+}

@@ -152,5 +152,29 @@ export default async function step10(ctx) {
     const badges = past.filter((o) => o.timesOrderedLabel);
     return { ok: past.every((o) => Number.isInteger(o.timesOrdered)) && badges.length > 0 && badges.every((o) => o.timesOrderedLabel === `Ordered ${o.timesOrdered}x`) && past.every((o) => (o.rating?.tags || []).every((t) => chips.includes(t))), detail: `${badges.slice(0, 3).map((o) => `${o.title}: ${o.timesOrderedLabel}`).join(" | ")}` };
   });
+  await s.run("10-15", "Map: road route from the kitchen, then from the rider with a live ETA; none once delivered", "Track on Map: Google route line, “Arriving in 6 mins”", async () => {
+    const trip = await placeCod();
+    const staff = new Client("step10-kitchen-002");
+    await staff.signIn(/Indiranagar/.test(trip.kitchen?.name) ? "9000000021" : "9000000011", { staff: true });
+    const before = (await me.call("GET", `/orders/${trip.orderId}/tracking`)).data;
+    for (const status of ["accepted", "preparing", "ready"]) await admin.call("PATCH", `/admin/orders/${trip.orderId}/status`, { status, reason: "step 10 test" });
+    await staff.call("PATCH", `/kitchen/orders/${trip.orderId}/delivery`, { action: "book", provider: "manual" });
+    await staff.call("PATCH", `/kitchen/orders/${trip.orderId}/delivery`, { action: "assign_rider", rider: { name: "Ramesh", phone: "9876543210" } });
+    await staff.call("PATCH", `/kitchen/orders/${trip.orderId}/delivery`, { action: "picked_up" });
+    await admin.call("PATCH", `/admin/orders/${trip.orderId}/status`, { status: "dispatched", reason: "step 10 test" });
+    // The rider is most of the way there: the route starts at the rider and the ETA follows it.
+    const home = before.destination;
+    const near = { lat: before.kitchen.latitude + (home.latitude - before.kitchen.latitude) * 0.8, lng: before.kitchen.longitude + (home.longitude - before.kitchen.longitude) * 0.8 };
+    await staff.call("POST", `/kitchen/orders/${trip.orderId}/rider-location`, near);
+    const onWay = (await me.call("GET", `/orders/${trip.orderId}/tracking`)).data;
+    await staff.call("PATCH", `/kitchen/orders/${trip.orderId}/delivery`, { action: "delivered" });
+    await admin.call("PATCH", `/admin/orders/${trip.orderId}/status`, { status: "delivered", reason: "step 10 test" }).catch(() => {});
+    const done = (await me.call("GET", `/orders/${trip.orderId}/tracking`)).data;
+    return {
+      ok: before.route?.from === "kitchen" && before.route.polyline.length > 10 && onWay.route?.from === "rider" && onWay.route.distanceM < before.route.distanceM
+        && Number.isInteger(onWay.etaMinutes) && onWay.etaMinutes <= Math.ceil(onWay.route.durationSec / 60) && done.route === null,
+      detail: `kitchen route ${before.route?.distanceM} m · rider route ${onWay.route?.distanceM} m, ETA ${onWay.etaMinutes} min (${onWay.arrivingAtLabel}) · after delivery ${done.route}`,
+    };
+  });
   return s;
 }

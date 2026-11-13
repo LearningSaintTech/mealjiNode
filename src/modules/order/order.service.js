@@ -10,7 +10,9 @@ import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { publishEvent, publishEventSafe } from "../../events/eventBus.js";
 import { createGatewayOrder } from "../../infrastructure/payments/gateway.js";
-import { acquireLock, releaseLock } from "../../infrastructure/redisStore.js";
+import { acquireLock, releaseLock, storeGetOptional, storeSet } from "../../infrastructure/redisStore.js";
+import { roadRoute } from "../../infrastructure/googleMaps.service.js";
+import { distanceKm } from "../../common/geo.js";
 import { publish } from "../../realtime/hub.js";
 import { Address, addressSnapshot } from "../address/address.model.js";
 import { buildCart } from "../cart/cart.service.js";
@@ -713,14 +715,47 @@ export async function trackingView(userId, orderId) {
   const job = order.deliveryJob ? await DeliveryJob.findById(order.deliveryJob).lean() : null;
   const { kitchenRepository } = await import("../kitchen/kitchen.repository.js");
   const kitchen = await kitchenRepository.findActiveById(order.kitchen);
+  const active = ACTIVE_STATUSES.includes(order.status);
+  const fieldsFor = (fallbackEta) => trackingFields(job, { fallbackEta, active, canCallRider: riderCallable(job) });
+  let fields = fieldsFor(order.estimatedDeliveryAt);
+  const route = active ? await trackingRoute(order, kitchen, fields.location) : null;
+  // Riders without a partner ETA (kitchen riders): the road travel time from where they are.
+  if (route?.from === "rider" && route.durationSec != null && !job?.eta) fields = fieldsFor(new Date(Date.now() + route.durationSec * 1000));
   return {
     orderId: String(order._id),
     status: order.status,
     kitchen: kitchen ? { name: kitchen.name, latitude: kitchen.latitude, longitude: kitchen.longitude } : null,
     destination: order.address ? { latitude: order.address.latitude, longitude: order.address.longitude, fullAddress: order.address.fullAddress } : null,
     rider: riderView(order),
-    ...trackingFields(job, { fallbackEta: order.estimatedDeliveryAt, active: ACTIVE_STATUSES.includes(order.status), canCallRider: riderCallable(job) }),
+    ...fields,
+    route,
   };
+}
+
+/**
+ * Road route for the tracking map: from the rider once the food is picked up, else from the
+ * kitchen, to the door. Cached per order and asked again only when the start point moved
+ * about 100 m or (with a rider) after a minute, so a screen refreshing every 30 s makes at
+ * most one Google call a minute. Null when there is no route (the map draws a straight line).
+ */
+async function trackingRoute(order, kitchen, riderLocation) {
+  const point = (latitude, longitude) => (Number.isFinite(latitude) && Number.isFinite(longitude) ? { latitude, longitude } : null);
+  const to = point(order.address?.latitude, order.address?.longitude);
+  const fromRider = riderLocation?.lat != null;
+  const from = fromRider ? point(riderLocation.lat, riderLocation.lng) : point(kitchen?.latitude, kitchen?.longitude);
+  if (!from || !to) return null;
+  const key = `tracking:route:${order._id}`;
+  const cached = await storeGetOptional(key);
+  const hit = cached.ok && cached.value ? JSON.parse(cached.value) : null;
+  const fresh = hit && hit.fromRider === fromRider
+    && distanceKm(hit.start.latitude, hit.start.longitude, from.latitude, from.longitude) < 0.1
+    && (!fromRider || Date.now() - hit.at < 60_000);
+  if (fresh) return hit.route;
+  const found = await roadRoute({ from, to });
+  if (!found) return hit?.route ?? null;
+  const route = { ...found, from: fromRider ? "rider" : "kitchen" };
+  await storeSet(key, JSON.stringify({ start: from, fromRider, at: Date.now(), route }), 3600).catch(() => {});
+  return route;
 }
 
 export async function cancelMyOrder(userId, orderId, { reason }) {
