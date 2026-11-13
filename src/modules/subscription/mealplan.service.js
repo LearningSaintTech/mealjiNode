@@ -398,7 +398,7 @@ async function shiftLocked(sub, { date, slot, kind }) {
   const plan = sub.planSnapshot;
   const counts = kind === "manual" || plan.autoShiftCountsTowardLimit;
   if (kind === "manual" && plan.maxShiftsPerCycle > 0 && (sub.shiftsThisCycle || 0) >= plan.maxShiftsPerCycle) {
-    throw new AppError(409, `You can shift up to ${plan.maxShiftsPerCycle} meal day(s) per cycle`);
+    throw new AppError(409, `You can shift up to ${plan.maxShiftsPerCycle} meal ${plan.maxShiftsPerCycle === 1 ? "day" : "days"} per cycle`);
   }
   const previousValidTill = sub.validTill;
   const shifted = [];
@@ -472,7 +472,7 @@ export async function shiftPreview(userId, { date, slot = null }) {
   const shiftedTo = targets.sort().at(-1) || nextServiceDay(sub.currentPeriodEnd || sub.validTill, plan.activeDays);
   const newValidTill = shiftedTo > sub.validTill ? shiftedTo : sub.validTill;
   const left = plan.maxShiftsPerCycle > 0 ? Math.max(0, plan.maxShiftsPerCycle - (sub.shiftsThisCycle || 0)) : null;
-  const reason = !movable.length ? "This meal can no longer be shifted" : left === 0 ? `You can shift up to ${plan.maxShiftsPerCycle} meal day(s) per cycle` : null;
+  const reason = !movable.length ? "This meal can no longer be shifted" : left === 0 ? `You can shift up to ${plan.maxShiftsPerCycle} meal ${plan.maxShiftsPerCycle === 1 ? "day" : "days"} per cycle` : null;
   const name = slot ? due[0].name : "meals";
   const when = date === istDateKey() ? "today" : `on ${dayLabel(date)}`;
   return {

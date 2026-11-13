@@ -91,7 +91,7 @@ export function cancellationView(order) {
     system: "This order was cancelled automatically",
   }[by] || "This order was cancelled";
   const total = order.bill?.grandTotalPaise ?? 0;
-  const rupees = (paise) => `₹${(paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+  const rupees = (paise) => `₹${(paise / 100).toLocaleString("en-IN", { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
   let moneyText;
   if (["pending", "failed", "cod_pending"].includes(order.paymentStatus) || (order.paymentMethod === "cod" && order.paymentStatus !== "cod_collected")) {
     moneyText = "No payment was taken for this order.";

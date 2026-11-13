@@ -45,7 +45,7 @@ export function nextServiceDay(dateKey, activeDays = []) {
 export function validateSelection(items, { plan, menuDishIds }) {
   const total = items.reduce((sum, item) => sum + (item.qty || 1), 0);
   if (total < (plan.minItemsPerMeal || 1)) return `Choose at least ${plan.minItemsPerMeal || 1} item(s)`;
-  if (total > plan.maxItemsPerMeal) return `You can choose up to ${plan.maxItemsPerMeal} item(s)`;
+  if (total > plan.maxItemsPerMeal) return `You can choose up to ${plan.maxItemsPerMeal} ${plan.maxItemsPerMeal === 1 ? "item" : "items"}`;
   const allowed = new Set(menuDishIds.map(String));
   if (items.some((item) => !allowed.has(String(item.dishId)))) return "Some dishes are not on today's menu";
   return null;

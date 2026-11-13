@@ -31,7 +31,7 @@ test("no-selection policy: auto-shift until the plan limit, then the fallback", 
 
 test("selection limits and menu membership", () => {
   const plan = { minItemsPerMeal: 1, maxItemsPerMeal: 3 };
-  assert.equal(validateSelection([{ dishId: "a", qty: 4 }], { plan, menuDishIds: ["a"] }), "You can choose up to 3 item(s)");
+  assert.equal(validateSelection([{ dishId: "a", qty: 4 }], { plan, menuDishIds: ["a"] }), "You can choose up to 3 items");
   assert.equal(validateSelection([{ dishId: "x", qty: 1 }], { plan, menuDishIds: ["a"] }), "Some dishes are not on today's menu");
   assert.equal(validateSelection([{ dishId: "a", qty: 2 }], { plan, menuDishIds: ["a"] }), null);
 });

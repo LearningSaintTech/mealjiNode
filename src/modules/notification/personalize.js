@@ -21,12 +21,21 @@ export const PERSONAL_VARIABLES = [
 
 const PLACEHOLDER = /\{\{\s*([\w.]+)\s*(?:\|\s*([^}]*?))?\s*\}\}/g;
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "2026-12-13" -> "13 Dec 2026" (date-only values in message text; links keep the raw date). */
+function readableDate(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}` : value;
+}
+
 /** Fills {{a.b}} and {{a.b | fallback}} from data; unknown paths render the fallback or empty. */
 export function render(text, data = {}) {
   if (typeof text !== "string") return text;
+  const isLink = /^[a-z][\w+.-]*:\/\//i.test(text.trim());
   return text.replace(PLACEHOLDER, (match, path, fallback) => {
     const value = path.split(".").reduce((acc, key) => (acc == null ? undefined : acc[key]), data);
-    return value == null || value === "" ? (fallback ?? "") : String(value);
+    if (value == null || value === "") return fallback ?? "";
+    return isLink ? String(value) : readableDate(String(value));
   }).replace(/\s+([.,!])/g, "$1").trim();
 }
 

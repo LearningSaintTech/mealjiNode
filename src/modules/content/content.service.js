@@ -253,6 +253,21 @@ async function sharedContent() {
   return shared;
 }
 
+/**
+ * Coupon codes this customer can no longer use because they are first-order-only and the
+ * customer already has a delivered order: their banners (e.g. "NEW HERE? ₹100 off") are hidden.
+ */
+async function usedFirstOrderCodes(userId, banners) {
+  const codes = [...new Set(banners.map((banner) => banner.couponCode).filter(Boolean).map((code) => String(code).toUpperCase()))];
+  if (!codes.length || !userId) return new Set();
+  const [{ Coupon }, { Order }] = await Promise.all([import("../coupon/coupon.model.js"), import("../order/order.model.js")]);
+  const firstOnly = await Coupon.find({ code: { $in: codes }, firstOrderOnly: true }).select("code").lean();
+  if (!firstOnly.length) return new Set();
+  const delivered = await Order.exists({ user: userId, status: "delivered" });
+  return delivered ? new Set(firstOnly.map((coupon) => String(coupon.code).toUpperCase())) : new Set();
+}
+const notUsedUp = (hidden) => (banner) => !banner.couponCode || !hidden.has(String(banner.couponCode).toUpperCase());
+
 /** Banners live now for this kitchen/city (segment targeting is applied by the caller). */
 export function bannersFor(all, { placement, kitchenId, city, segmentIds = [], now = new Date() }) {
   const cityKey = normalizeCity(city);
@@ -323,7 +338,9 @@ export async function bannersForCustomer(user, { placement, kitchenId = null }) 
     safely("segments", async () => (await import("../engagement/segment.service.js")).segmentIdsForUser(userId), []),
   ]);
   const city = serving?.kitchen.city || user.currentLocation?.city || null;
-  return bannersFor(shared.banners, { placement, kitchenId: serving ? String(serving.kitchen._id) : null, city, segmentIds }).map(toPublicBanner);
+  const live = bannersFor(shared.banners, { placement, kitchenId: serving ? String(serving.kitchen._id) : null, city, segmentIds });
+  const hidden = await safely("first-order offers", () => usedFirstOrderCodes(userId, live), new Set());
+  return live.filter(notUsedUp(hidden)).map(toPublicBanner);
 }
 
 /** A banner as the app sees it: no counters, targeting or admin flags. */
@@ -381,7 +398,8 @@ export async function homeFor(user, { latitude = null, longitude = null, veg = n
   const city = serviceability?.kitchen?.city || user.currentLocation?.city || null;
   const segmentIds = await safely("segments", async () => (await import("../engagement/segment.service.js")).segmentIdsForUser(userId), []);
   const vegFilter = (items) => (vegOnly ? items.filter((item) => item.isVeg) : items);
-  const banners = (placement) => bannersFor(shared.banners, { placement, kitchenId, city, segmentIds }).map(toPublicBanner);
+  const hiddenOffers = await safely("first-order offers", () => usedFirstOrderCodes(userId, shared.banners), new Set());
+  const banners = (placement) => bannersFor(shared.banners, { placement, kitchenId, city, segmentIds }).filter(notUsedUp(hiddenOffers)).map(toPublicBanner);
 
   const sectionsWork = Promise.all(shared.sections.map(async (section) => {
     const base = { key: section.key, type: section.type, title: section.title, subtitle: section.subtitle };
