@@ -88,23 +88,23 @@ export default async function step17(ctx) {
   });
 
   // ---- Close the account
-  await s.run("17-06", "Close account with a Meal Ji Plus plan: plan and autopay stop, sign-in stops, restorable for 30 days", "Account → Delete account", async () => {
+  await s.run("17-06", "Close account with a live Meal Ji Plus plan: refused until the plan ends (never auto-cancelled)", "Account → Delete account", async () => {
     const owner = new Client("step17-device-005");
     await owner.signIn("9000000095");
     const addr = await owner.call("POST", "/users/me/addresses", { label: "home", houseFlat: "Flat 17", street: "1st Main", locality: "Koramangala", city: "Bengaluru", state: "Karnataka", pincode: "560095", latitude: POINTS.served.latitude, longitude: POINTS.served.longitude, recipientName: "Temp", phone: "9000000095" });
     const buy = await owner.call("POST", "/subscriptions/checkout", { planCode: "BASIC_MONTHLY", billingMethod: "link", addressId: addr.data?.addressId });
     await owner.call("POST", "/payments/test/complete", { gatewayOrderId: buy.data?.payment?.gatewayOrderId });
     await wait(500);
-    await owner.call("PATCH", "/subscriptions/me/payment-method", { billingMethod: "autopay" });
-    const closed = await owner.call("DELETE", "/users/me", { reason: "Testing" });
-    const after = await owner.call("GET", "/users/me");
+    // Active plan: refused, told to cancel first.
+    const whileActive = await owner.call("DELETE", "/users/me", { reason: "Testing" });
+    // Cancelled but still running to its last day: still refused, told when it ends.
+    await owner.call("POST", "/subscriptions/me/cancel", { reasonId: "r1", comment: "Testing" });
+    const whileEnding = await owner.call("DELETE", "/users/me", { reason: "Testing" });
+    const still = await owner.call("GET", "/users/me");
     const sub = await database.collection("subscriptions").findOne({ user: new (await import("mongoose")).default.Types.ObjectId(owner.session.user.userId) });
-    const back = new Client("step17-device-006");
-    const relogin = await back.signIn("9000000095");
-    const plan = (await back.call("GET", "/subscriptions/me")).data;
     return {
-      ok: buy.status === 201 && closed.status === 200 && closed.data.deleted === true && closed.data.planCancelled === true && /30 days/.test(closed.message) && after.status === 401 && sub.status === "cancel_scheduled" && sub.autoRenew === false && sub.billingMethod === "link" && !sub.gatewaySubscriptionId && relogin.status === 201 && plan.subscription?.status === "cancel_scheduled",
-      detail: `plan bought ${buy.status} · closed ${closed.status} “${closed.message}” planCancelled ${closed.data?.planCancelled} · old session ${after.status} · plan ${sub?.status}, auto-renew ${sub?.autoRenew}, ${sub?.billingMethod} · sign-in again ${relogin.status} → plan ${plan?.subscription?.statusLabel}`,
+      ok: buy.status === 201 && whileActive.status === 409 && /Cancel it in My Subscription/.test(whileActive.message) && whileEnding.status === 409 && /ends/.test(whileEnding.message) && still.status === 200 && sub.status === "cancel_scheduled",
+      detail: `plan bought ${buy.status} · close while active ${whileActive.status} “${whileActive.message}” · after cancelling ${whileEnding.status} “${whileEnding.message}” · still signed in ${still.status} · plan ${sub?.status}`,
     };
   });
   await s.run("17-10", "Closing the account waits while an order is on the way", "Account → Delete account (order in progress)", async () => {
@@ -182,7 +182,8 @@ export default async function step17(ctx) {
   });
   await s.run("17-12", "Admin console: a closed account shows as Closed, not Suspended, and cannot be suspended or reactivated there", "Admin → People", async () => {
     const shut = new Client("step17-device-012");
-    await shut.signIn("9000000095");
+    // Its own number: 9000000095 keeps a live Meal Ji Plus plan from 17-06, so it cannot close.
+    await shut.signIn("9000000089");
     await shut.call("DELETE", "/users/me", {});
     const admin = new Client("step17-admin-device-2");
     await admin.signIn(DEMO.admin, { staff: true });

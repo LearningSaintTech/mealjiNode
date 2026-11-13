@@ -150,14 +150,17 @@ export async function deleteAccount(userId, { reason = null } = {}) {
   const [{ Order }, { ACTIVE_STATUSES }] = await Promise.all([import("../order/order.model.js"), import("../order/order.states.js")]);
   const inProgress = await Order.exists({ user: userId, status: { $in: ACTIVE_STATUSES } });
   if (inProgress) throw new AppError(409, "You have an order on the way. You can close your account once it is delivered.");
-  // A Meal Ji Plus plan stops renewing and autopay is cancelled; paid days stay usable if the account is restored.
-  const { cancel, currentSubscription } = await import("../subscription/subscription.service.js");
+  // A Meal Ji Plus plan still running must end first: closing never cancels a paid plan on the
+  // customer's behalf (no money question). Cancelled plans keep running to their last day.
+  const { currentSubscription } = await import("../subscription/subscription.service.js");
   const plan = await currentSubscription(userId);
-  let planCancelled = false;
-  if (plan && plan.status !== "cancel_scheduled") {
-    await cancel(plan, { reasonId: null, comment: "Account closed" }, "system:account_closed");
-    planCancelled = true;
-  } else if (plan) planCancelled = true;
+  if (plan) {
+    const lastDay = plan.currentPeriodEnd ? ` on ${plan.currentPeriodEnd}` : "";
+    const message = plan.status === "cancel_scheduled"
+      ? `Your Meal Ji Plus plan is still running and ends${lastDay}. You can close your account after it ends.`
+      : `You have an active Meal Ji Plus plan. Cancel it in My Subscription, then close your account once it ends${lastDay}.`;
+    throw new AppError(409, message);
+  }
   const now = new Date();
   await userRepository.updateById(userId, {
     deletedAt: now,
@@ -165,8 +168,11 @@ export async function deleteAccount(userId, { reason = null } = {}) {
     isActive: false,
     sessionsRevokedAt: now,
   });
+  // A closed account gets no more push notifications on any phone.
+  const { DeviceToken } = await import("../notification/notification.model.js");
+  await DeviceToken.deleteMany({ user: userId });
   await publishEventSafe("user.deleted", { userId: String(userId), purgeAfterDays: 30 }, { aggregate: { type: "user", id: userId } });
-  return { deleted: true, planCancelled, purgeAfter: new Date(now.getTime() + 30 * 24 * 3600 * 1000) };
+  return { deleted: true, purgeAfter: new Date(now.getTime() + 30 * 24 * 3600 * 1000) };
 }
 
 /**
