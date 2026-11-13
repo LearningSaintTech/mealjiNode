@@ -38,6 +38,8 @@ function timeLabel(date) {
 /** “We'll reply within 2 hours” / “… within 1 day”. */
 function replyByLabel(ticket) {
   if (!ticket.slaDueAt || ["resolved", "closed"].includes(ticket.status)) return null;
+  // Once the team has answered, the promise of a first reply no longer applies.
+  if (ticket.firstResponseAt) return null;
   const hours = Math.max(1, Math.round((new Date(ticket.slaDueAt) - new Date(ticket.createdAt || Date.now())) / 3_600_000));
   return hours >= 24 && hours % 24 === 0 ? `We'll reply within ${hours / 24} day${hours === 24 ? "" : "s"}` : `We'll reply within ${hours} hour${hours === 1 ? "" : "s"}`;
 }
@@ -67,6 +69,8 @@ export function toTicket(ticket, { agent = false, categoryLabel = null } = {}) {
     status: ticket.status,
     statusLabel: STATUS_LABELS[ticket.status] || ticket.status,
     timeLabel: timeLabel(ticket.lastMessageAt || ticket.createdAt),
+    // When the ticket was opened ("Raised on"); timeLabel above is the latest activity.
+    raisedOnLabel: timeLabel(ticket.createdAt),
     replyByLabel: replyByLabel(ticket),
     canReply: ticket.status !== "closed",
     canRate: ticket.status === "resolved" && !ticket.csat?.rating,
@@ -270,6 +274,8 @@ export async function addMessage(ticketId, { body, attachments = [], internal = 
   }
   if (role === "customer" && ["pending_customer", "resolved"].includes(ticket.status)) ticket.status = "in_progress";
   await ticket.save();
+  // The console's open ticket can show the customer's reply straight away.
+  if (role === "customer") publish("admin:ops", "support:ticket_message", { ticketId: String(ticket._id), number: ticket.number });
   return toMessage(message.toObject(), { forCustomer: role === "customer" });
 }
 
