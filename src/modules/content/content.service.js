@@ -268,6 +268,11 @@ async function usedFirstOrderCodes(userId, banners) {
 }
 const notUsedUp = (hidden) => (banner) => !banner.couponCode || !hidden.has(String(banner.couponCode).toUpperCase());
 
+// A "join Meal Ji Plus" banner (links to the plans) is pointless for someone already on a plan.
+const MEMBER_STATUSES = ["active", "pause_scheduled", "paused", "cancel_scheduled", "past_due"];
+const isPlusPromo = (banner) => /^mealji:\/\/(plus|plans?|choose-plan)(\b|\/|\?|$)/i.test(String(banner.deepLink || banner.cta?.deepLink || ""));
+const notForMembers = (user) => (banner) => !(MEMBER_STATUSES.includes(user?.subscription?.status) && isPlusPromo(banner));
+
 /** Banners live now for this kitchen/city (segment targeting is applied by the caller). */
 export function bannersFor(all, { placement, kitchenId, city, segmentIds = [], now = new Date() }) {
   const cityKey = normalizeCity(city);
@@ -340,7 +345,7 @@ export async function bannersForCustomer(user, { placement, kitchenId = null }) 
   const city = serving?.kitchen.city || user.currentLocation?.city || null;
   const live = bannersFor(shared.banners, { placement, kitchenId: serving ? String(serving.kitchen._id) : null, city, segmentIds });
   const hidden = await safely("first-order offers", () => usedFirstOrderCodes(userId, live), new Set());
-  return live.filter(notUsedUp(hidden)).map(toPublicBanner);
+  return live.filter(notUsedUp(hidden)).filter(notForMembers(user)).map(toPublicBanner);
 }
 
 /** A banner as the app sees it: no counters, targeting or admin flags. */
@@ -399,7 +404,7 @@ export async function homeFor(user, { latitude = null, longitude = null, veg = n
   const segmentIds = await safely("segments", async () => (await import("../engagement/segment.service.js")).segmentIdsForUser(userId), []);
   const vegFilter = (items) => (vegOnly ? items.filter((item) => item.isVeg) : items);
   const hiddenOffers = await safely("first-order offers", () => usedFirstOrderCodes(userId, shared.banners), new Set());
-  const banners = (placement) => bannersFor(shared.banners, { placement, kitchenId, city, segmentIds }).filter(notUsedUp(hiddenOffers)).map(toPublicBanner);
+  const banners = (placement) => bannersFor(shared.banners, { placement, kitchenId, city, segmentIds }).filter(notUsedUp(hiddenOffers)).filter(notForMembers(user)).map(toPublicBanner);
 
   const sectionsWork = Promise.all(shared.sections.map(async (section) => {
     const base = { key: section.key, type: section.type, title: section.title, subtitle: section.subtitle };

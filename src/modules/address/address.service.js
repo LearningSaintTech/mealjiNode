@@ -124,6 +124,12 @@ export async function setDefaultAddress(userId, addressId) {
 // Soft delete: orders keep their own snapshot. The next newest becomes default.
 export async function deleteAddress(userId, addressId) {
   const address = await getOwnAddress(userId, addressId);
+  // A live Meal Ji Plus plan delivers here: the plan must move first (the app asks the same).
+  const { currentSubscription } = await import("../subscription/subscription.service.js");
+  const plan = await currentSubscription(userId).catch(() => null);
+  if (plan && String(plan.addressId || plan.address?.addressId || "") === String(address._id)) {
+    throw new AppError(409, "Your Meal Ji Plus meals go to this address. Choose another delivery address for your plan first, then you can delete this one.");
+  }
   address.deletedAt = new Date();
   const wasDefault = address.isDefault;
   address.isDefault = false;
