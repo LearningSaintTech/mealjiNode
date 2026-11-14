@@ -265,9 +265,16 @@ export async function notify({ userId, templateKey, data = {}, channels = null, 
     let sent = false;
     for (const target of targets) {
       const result = await deliver(channel, body, target, ctx);
-      const fresh = await log(channel, result.ok ? "sent" : "failed", { to: channel === "push" ? target.slice(0, 16) : target, rendered: { title: body.title || body.subject || body.providerTemplateName, body: body.body || body.text }, providerMessageId: result.providerMessageId || null, error: result.error || null });
+      // Push goes to every device, so each device gets its own log row (the (dedupeKey, channel)
+      // index is unique): with one shared key the 2nd device's row was rejected as a duplicate and
+      // the loop stopped, so it went unrecorded and a 3rd device was never pushed.
+      const deviceKey = channel === "push"
+        ? { dedupeKey: `${dedupeKey || `msg:${ctx.messageId}`}:device:${crypto.createHash("sha1").update(target).digest("hex").slice(0, 12)}` }
+        : {};
+      const fresh = await log(channel, result.ok ? "sent" : "failed", { ...deviceKey, to: channel === "push" ? target.slice(0, 16) : target, rendered: { title: body.title || body.subject || body.providerTemplateName, body: body.body || body.text }, providerMessageId: result.providerMessageId || null, error: result.error || null });
       if (!fresh) {
         sent = true;
+        if (channel === "push") continue; // this device already had it; still reach the others
         break;
       }
       if (result.ok) sent = true;

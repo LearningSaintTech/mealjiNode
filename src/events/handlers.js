@@ -184,9 +184,15 @@ export async function registerEventHandlers() {
     let name = ANALYTICS_NAMES[event.name];
     if (event.name === "order.status_changed") name = STATUS_ANALYTICS[event.payload.to];
     if (!name) return;
+    let platform = event.payload.platform || null;
+    if (!platform && event.payload.orderId) {
+      const { Order } = await import("../modules/order/order.model.js");
+      platform = (await Order.findById(event.payload.orderId).select("platform").lean().catch(() => null))?.platform || null;
+    }
     await recordServerEvent(name, {
       userId: event.payload.userId || null,
       kitchenId: event.payload.kitchenId || null,
+      platform,
       properties: { ...event.payload, value: event.payload.totalPaise ?? event.payload.amountPaise ?? null },
       eventId: `${event.eventId}:${name}`,
     });

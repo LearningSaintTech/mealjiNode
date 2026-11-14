@@ -80,11 +80,12 @@ export async function ingest(events, { userId = null, deviceId = null, platform 
 }
 
 /** Server-side events (authoritative), recorded from domain-event handlers. */
-export async function recordServerEvent(name, { userId = null, kitchenId = null, properties = {}, eventId }) {
+export async function recordServerEvent(name, { userId = null, kitchenId = null, platform = null, properties = {}, eventId }) {
   if (!(await fresh(eventId))) return;
   await AnalyticsEvent.create({
     occurredAt: new Date(),
-    meta: { name, source: "server", platform: null },
+    // The order's app platform, so the per-platform funnel keeps its order steps.
+    meta: { name, source: "server", platform: ["android", "ios", "web"].includes(platform) ? platform : null },
     eventId,
     userId: userId && mongoose.isValidObjectId(userId) ? userId : null,
     kitchenId: kitchenId && mongoose.isValidObjectId(kitchenId) ? kitchenId : null,
