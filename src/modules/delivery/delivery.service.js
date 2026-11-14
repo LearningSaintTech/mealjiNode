@@ -624,6 +624,7 @@ export async function kitchenMealDeliveryAction(kitchenId, mealId, { action, pro
 
 /** Called on order transitions: books automatically when the settings say so. */
 export async function onOrderStatus({ orderId, to, kitchenId }) {
+  if (to === "dispatched" || to === "delivered") return followKitchenStatus(orderId, to);
   if (!["accepted", "ready"].includes(to)) return;
   const settings = await deliverySettings(kitchenId);
   if (!settings.autoBook) return;
@@ -634,6 +635,26 @@ export async function onOrderStatus({ orderId, to, kitchenId }) {
     if (to === "accepted" && settings.bookOffsetMinutes > 0) return; // the delivery watchdog books after the offset
     await bookForOrder(orderId, { by: "system" });
   }
+}
+
+// A kitchen that runs its own delivery can move the order on directly (dispatched, delivered)
+// without the rider steps; the delivery job follows, so it does not stay open after the order
+// closed. Partner deliveries are driven by the partner's own updates and are left alone.
+/** The job update that follows a kitchen order status, or null. Exported for tests. */
+export function jobUpdateForOrderStatus({ to, jobStatus, managedByKitchen }) {
+  if (!managedByKitchen || !OPEN.includes(jobStatus)) return null;
+  if (to === "delivered") return { status: "delivered", note: "Order marked delivered" };
+  if (to === "dispatched" && jobStatus !== "picked_up") return { status: "picked_up", pickedUp: true, note: "Order dispatched" };
+  return null;
+}
+
+async function followKitchenStatus(orderId, to) {
+  const order = await Order.findById(orderId).select("deliveryJob").lean();
+  if (!order?.deliveryJob) return;
+  const job = await DeliveryJob.findById(order.deliveryJob);
+  if (!job) return;
+  const update = jobUpdateForOrderStatus({ to, jobStatus: job.status, managedByKitchen: Boolean(getProvider(job.provider).managedByKitchen) });
+  if (update) await updateJob(job, { ...update, by: "kitchen" });
 }
 
 /** Every minute: books jobs whose accept offset has passed, retries failed bookings and replays stuck ones. */
