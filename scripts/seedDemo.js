@@ -710,9 +710,10 @@ async function seedSupportAndRewards(kitchens, img) {
   {
     const { resolveSetting, updateSetting } = await import("../src/modules/settings/settings.service.js");
     const current = (await resolveSetting("support")).values;
-    if (!current.phone || !current.email || !current.whatsapp) {
+    // No made-up phone number: the app hides "Call us" until a real number is set in the console.
+    if (!current.email || !current.whatsapp) {
       const req = { auth: { userId: null, role: "superadmin", user: { name: "Seed" } }, headers: {}, ip: "127.0.0.1" };
-      await updateSetting("support", { values: { phone: "+91 1800 123 4567", phoneHours: "9 AM – 11 PM", email: "support@mealji.com", emailSla: "Within 24 hours", whatsapp: "8047182100", chatEnabled: true, chatEtaMinutes: 2 }, reason: "Demo: support contacts as in the app" }, { req });
+      await updateSetting("support", { values: { phoneHours: "9 AM – 11 PM", email: "support@mealji.in", emailSla: "Within 24 hours", whatsapp: "8047182100", chatEnabled: true, chatEtaMinutes: 2 }, reason: "Demo: support contacts as in the app" }, { req });
     }
   }
   // The app's six questions first (Help & Support), then the rest; Meal Ji Plus questions on its own screen.

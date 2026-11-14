@@ -15,6 +15,19 @@ import { PAYMENT_METHODS } from "../cart/cart.service.js";
 import * as delivery from "../delivery/delivery.service.js";
 import * as orders from "./order.service.js";
 import { callRiderLimiter } from "../delivery/delivery.routes.js";
+import { checkRateLimit } from "../../infrastructure/rateLimit.js";
+
+// A rider's phone sends about one point a second; 2 a second per order is plenty and stops a
+// misused kitchen login from flooding customers' sockets.
+const RIDER_LOCATION_LIMIT = { limit: 120, windowSec: 60 };
+async function riderLocationLimiter(req, res, next) {
+  try {
+    await checkRateLimit({ key: `rate:rider-location:${req.params.id}`, ...RIDER_LOCATION_LIMIT });
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
 
 const byOf = (req) => ({ userId: req.auth.userId, role: req.auth.role, name: req.auth.user?.name || null });
 
@@ -192,6 +205,7 @@ kitchenOrderRouter.post(
   "/:id/rider-location",
   authorize("kitchen.delivery"),
   idParam(),
+  riderLocationLimiter,
   body("lat").isFloat({ min: -90, max: 90 }).toFloat(),
   body("lng").isFloat({ min: -180, max: 180 }).toFloat(),
   body("heading").optional().isFloat().toFloat(),

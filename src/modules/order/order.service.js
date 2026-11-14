@@ -104,7 +104,8 @@ export function cancellationView(order) {
     by,
     reason,
     note: order.cancellation?.note || null,
-    title: reason ? `${who}: ${reason}` : `${who}.`,
+    // Always ends in a full stop: the app shows it followed by moneyText.
+    title: reason ? `${who}: ${reason}${/[.!?]$/.test(reason) ? "" : "."}` : `${who}.`,
     moneyText,
   };
 }
@@ -217,9 +218,14 @@ export function toOrder(order, { view = "customer" } = {}) {
     ratingTags: order.status === "delivered" && !order.rating?.at ? RATING_TAGS : [],
     paymentMethodLabel: PAYMENT_LABELS[order.paymentMethod] || order.paymentMethod,
     amountPaidPaise: paid ? order.bill?.grandTotalPaise ?? 0 : 0,
-    amountDueOnDeliveryPaise: order.paymentStatus === "cod_pending" ? order.bill?.grandTotalPaise ?? 0 : 0,
-    // Order summary's total row: “Total paid” / “To pay on delivery” / “Refunded” / “Total to pay”.
-    totalLabel: { paid: "Total paid", cod_collected: "Total paid", partially_refunded: "Total paid", refunded: "Refunded", cod_pending: "To pay on delivery" }[order.paymentStatus] || "Total to pay",
+    // A cancelled cash order is never collected, so nothing is due on it.
+    amountDueOnDeliveryPaise: order.paymentStatus === "cod_pending" && order.status !== "cancelled" ? order.bill?.grandTotalPaise ?? 0 : 0,
+    // Order summary's total row: “Total paid” / “To pay on delivery” / “Refunded” / “Total to pay”
+    // (“Order total” once a cancelled order has nothing to pay).
+    totalLabel:
+      order.status === "cancelled" && ["cod_pending", "pending"].includes(order.paymentStatus)
+        ? "Order total"
+        : { paid: "Total paid", cod_collected: "Total paid", partially_refunded: "Total paid", refunded: "Refunded", cod_pending: "To pay on delivery" }[order.paymentStatus] || "Total to pay",
     totalPaise: order.bill?.grandTotalPaise ?? 0,
     address: order.address || null,
     deliveryMode: order.deliveryMode,
