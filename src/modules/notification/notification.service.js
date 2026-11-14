@@ -9,6 +9,7 @@ import { publishEventSafe } from "../../events/eventBus.js";
 import { publish } from "../../realtime/hub.js";
 import { resolveSetting } from "../settings/settings.service.js";
 import { User } from "../user/user.model.js";
+import { syncedApproval } from "../whatsapp/whatsapp.model.js";
 import { sendEmail, sendPush, sendSms, sendWhatsapp } from "./channels.js";
 import { DeviceToken, MessageLog, Notification, NotificationTemplate, Suppression } from "./notification.model.js";
 import { mediaUrlProblem, needsProfile, render, renderAdHoc, userVariables } from "./personalize.js";
@@ -39,11 +40,18 @@ function renderChannel(content, data) {
 export async function getTemplate(key, { version = null } = {}) {
   const filter = { key, isActive: true, ...(version ? { version } : {}) };
   const saved = await NotificationTemplate.findOne(filter).sort({ version: -1 }).lean();
-  if (saved) return { ...saved, source: "saved" };
-  const fallback = DEFAULT_TEMPLATES[key];
-  if (!fallback) return null;
-  return { key, version: 0, name: key, ...fallback, isActive: true, source: "default" };
+  const template = saved ? { ...saved, source: "saved" } : DEFAULT_TEMPLATES[key] ? { key, version: 0, name: key, ...DEFAULT_TEMPLATES[key], isActive: true, source: "default" } : null;
+  // Meta decides whether a WhatsApp template may be sent: a synced status wins over the stored one.
+  const wa = template?.channels?.whatsapp;
+  if (wa?.providerTemplateName) {
+    const approval = await syncedApproval(wa.providerTemplateName, wa.language || "en");
+    if (approval) template.channels = { ...template.channels, whatsapp: { ...wa, approvalStatus: approval } };
+  }
+  return template;
 }
+
+// The free-text templates; a broadcast's WhatsApp part comes in its data (an approved Meta template).
+const AD_HOC_KEYS = new Set(["campaign.generic", "ops.message"]);
 
 export async function listTemplates() {
   const saved = await NotificationTemplate.aggregate([{ $sort: { version: -1 } }, { $group: { _id: "$key", doc: { $first: "$$ROOT" } } }]);
@@ -125,9 +133,13 @@ async function deliver(channel, content, target, ctx) {
     if (result.invalidToken) await DeviceToken.updateOne({ fcmToken: target }, { $set: { isValid: false } });
     return result;
   }
+  if (channel === "whatsapp" && content.adHoc) {
+    const { sendChecked } = await import("../whatsapp/whatsapp.service.js");
+    return sendChecked(content.adHoc, target, ctx.data);
+  }
   if (channel === "whatsapp") {
     if (content.approvalStatus && content.approvalStatus !== "approved" && env.isProd) return { ok: false, error: "WhatsApp template not approved", permanent: true };
-    return sendWhatsapp({ phone: target, templateName: content.providerTemplateName, language: content.language, variables: (content.variables || []).map((path) => render(`{{${path}}}`, ctx.data)), headerImageUrl: content.headerImageUrl || null });
+    return sendWhatsapp({ phone: target, templateName: content.providerTemplateName, language: content.language, variables: (content.variables || []).map((path) => render(`{{${path}}}`, ctx.data)), headerImageUrl: content.headerImageUrl || null, buttons: (content.buttons || []).map((button) => ({ ...button, value: render(String(button.value ?? ""), ctx.data) })) });
   }
   if (channel === "sms") return sendSms({ phone: target, text: content.text, dltTemplateId: content.dltTemplateId, senderId: content.senderId });
   if (channel === "email") {
@@ -212,8 +224,11 @@ export async function notify({ userId, templateKey, data = {}, channels = null, 
     }
   };
 
-  const content = (channel) => renderChannel({ ...(template.channels?.[channel] || {}), ...(locale[channel] || {}) }, ctx.data);
-  const has = (channel) => template.channels?.[channel] && Object.values(template.channels[channel]).some((value) => value && (typeof value !== "object" || Object.keys(value).length));
+  const adHocWhatsapp = AD_HOC_KEYS.has(templateKey) && data.whatsapp?.templateName ? data.whatsapp : null;
+  const content = (channel) => (channel === "whatsapp" && adHocWhatsapp
+    ? { adHoc: adHocWhatsapp, providerTemplateName: adHocWhatsapp.templateName, body: adHocWhatsapp.bodyText || "" }
+    : renderChannel({ ...(template.channels?.[channel] || {}), ...(locale[channel] || {}) }, ctx.data));
+  const has = (channel) => (channel === "whatsapp" && adHocWhatsapp) || (template.channels?.[channel] && Object.values(template.channels[channel]).some((value) => value && (typeof value !== "object" || Object.keys(value).length)));
   const wanted = channels || ["inapp", ...((template.channelOrder || []).filter((channel) => channel !== "inapp"))];
 
   // In-app inbox.

@@ -19,9 +19,11 @@ export const UPLOAD_PURPOSES = {
   notification: { types: ["image/jpeg", "image/png", "image/webp"], maxBytes: 1024 * 1024 },
   ticket: { types: ["image/jpeg", "image/png", "image/webp", "application/pdf"], maxBytes: 5 * 1024 * 1024 },
   import: { types: ["text/csv"], maxBytes: 10 * 1024 * 1024 },
+  // WhatsApp template headers and inbox replies (Meta fetches them: JPG/PNG 5 MB, MP4 16 MB, PDF).
+  whatsapp: { types: ["image/jpeg", "image/png", "video/mp4", "application/pdf"], maxBytes: 16 * 1024 * 1024 },
 };
 
-const EXT = { "image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp", "image/svg+xml": "svg", "application/pdf": "pdf", "text/csv": "csv" };
+const EXT = { "image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp", "image/svg+xml": "svg", "application/pdf": "pdf", "text/csv": "csv", "video/mp4": "mp4" };
 export const LOCAL_DIR = path.join(rootDir, "uploads");
 
 function token(key, contentType, expiresAt) {
@@ -41,7 +43,7 @@ export function storageKey(relativeKey) {
 // Files anyone may open by link (menu and profile pictures). Support attachments and
 // staff imports are private: they are only handed out as short-lived signed links
 // to people allowed to see them.
-const PUBLIC_PURPOSES = new Set(["avatar", "dish", "banner", "kitchen", "content", "notification"]);
+const PUBLIC_PURPOSES = new Set(["avatar", "dish", "banner", "kitchen", "content", "notification", "whatsapp"]);
 const purposeOf = (key) => (env.s3KeyPrefix && key.startsWith(`${env.s3KeyPrefix}/`) ? key.slice(env.s3KeyPrefix.length + 1) : key).split("/")[0];
 
 /** A short-lived link that serves a stored file (the /files route on S3 without a CDN). */

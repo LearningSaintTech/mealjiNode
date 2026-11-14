@@ -30,7 +30,8 @@ const campaignSchema = new mongoose.Schema(
     kind: { type: String, enum: ["campaign", "broadcast"], default: "campaign" },
     // marketing: consent, quiet hours and caps apply · transactional: service notices (kitchen closed…)
     category: { type: String, enum: ["marketing", "transactional"], default: "marketing" },
-    content: { title: String, body: String, imageUrl: String, deepLink: String },
+    // `whatsapp`: an approved Meta template with its values ({ templateName, language, variables, header, buttons }).
+    content: { title: String, body: String, imageUrl: String, deepLink: String, whatsapp: { type: mongoose.Schema.Types.Mixed, default: undefined } },
     schedule: {
       type: { type: String, enum: ["now", "once", "recurring"], default: "now" },
       sendAt: Date,
@@ -315,7 +316,7 @@ async function snapshot(campaign) {
 function contentData(campaign) {
   const content = campaign.content || {};
   if (!content.title) return {};
-  return { title: content.title, body: content.body || "", imageUrl: content.imageUrl || "", deepLink: content.deepLink || campaign.deepLink || "" };
+  return { title: content.title, body: content.body || "", imageUrl: content.imageUrl || "", deepLink: content.deepLink || campaign.deepLink || "", ...(content.whatsapp?.templateName ? { whatsapp: content.whatsapp } : {}) };
 }
 
 async function sendPending(campaign) {
