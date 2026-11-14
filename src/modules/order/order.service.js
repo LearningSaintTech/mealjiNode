@@ -716,7 +716,7 @@ export async function getMyOrder(userId, orderId) {
 
 export async function liveView(userId, orderId) {
   const order = await getMyOrder(userId, orderId);
-  const minutesLeft = order.estimatedDeliveryAt ? Math.max(0, Math.round((new Date(order.estimatedDeliveryAt) - Date.now()) / 60_000)) : null;
+  const minutesLeft = order.estimatedDeliveryAt && ACTIVE_STATUSES.includes(order.status) ? Math.max(0, Math.round((new Date(order.estimatedDeliveryAt) - Date.now()) / 60_000)) : null;
   return {
     orderId: String(order._id),
     orderNumber: order.orderNumber,
