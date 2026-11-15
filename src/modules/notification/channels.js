@@ -72,33 +72,94 @@ export async function sendPush({ token, title, body, imageUrl = null, data = {} 
 
 // ---- WhatsApp (Meta Cloud API, approved templates only)
 
-export async function sendWhatsapp({ phone, templateName, language = "en", variables = [], headerImageUrl = null }) {
-  const components = [];
-  // An approved template with an IMAGE header takes the picture per message.
-  if (headerImageUrl) components.push({ type: "header", parameters: [{ type: "image", image: { link: headerImageUrl } }] });
-  if (variables.length) components.push({ type: "body", parameters: variables.map((text) => ({ type: "text", text: String(text).slice(0, 1000) })) });
-  if (!env.whatsappToken || !env.whatsappPhoneNumberId) return notConfigured("whatsapp", { to: phone, title: templateName, body: variables.join(" | ") });
+const graphUrl = (path) => `${env.whatsappApiBase}/${env.whatsappGraphVersion}/${path}`;
+const graphAuth = () => ({ headers: { Authorization: `Bearer ${env.whatsappToken}` } });
+/** International number for Meta: country code + the 10 digits MealJi stores (full numbers kept as they are). */
+export const whatsappAddress = (phone) => {
+  const digits = String(phone || "").replace(/\D/g, "");
+  return digits.length === 10 ? `${env.whatsappCountryCode}${digits}` : digits;
+};
+// Meta errors that will not go away by retrying (not on WhatsApp, re-engagement window closed,
+// template paused/missing/parameter mismatch, recipient blocked the business).
+const PERMANENT_WA_ERRORS = [131026, 131047, 131051, 131008, 132000, 132001, 132005, 132007, 132012, 132015, 132016, 131050];
+
+async function postWhatsapp(payload, logMessage) {
+  if (!env.whatsappToken || !env.whatsappPhoneNumberId) return notConfigured("whatsapp", logMessage);
   try {
-    const response = await http.post(
-      `https://graph.facebook.com/v20.0/${env.whatsappPhoneNumberId}/messages`,
-      {
-        messaging_product: "whatsapp",
-        to: `91${phone}`,
-        type: "template",
-        template: {
-          name: templateName,
-          language: { code: language },
-          components,
-        },
-      },
-      { headers: { Authorization: `Bearer ${env.whatsappToken}` } },
-    );
+    const response = await http.post(graphUrl(`${env.whatsappPhoneNumberId}/messages`), { messaging_product: "whatsapp", recipient_type: "individual", ...payload }, graphAuth());
     return { ok: true, providerMessageId: response.data?.messages?.[0]?.id || null };
   } catch (error) {
-    const code = error?.response?.data?.error?.code;
-    return { ok: false, error: error?.response?.data?.error?.message || error.message, permanent: [131026, 131047, 132001].includes(code) };
+    const err = error?.response?.data?.error;
+    const code = err?.code;
+    return { ok: false, error: err ? `${code}: ${err.error_data?.details || err.message}` : error.message, errorCode: code || null, permanent: PERMANENT_WA_ERRORS.includes(code) };
   }
 }
+
+/**
+ * An approved template message. `header`: { format: IMAGE|VIDEO|DOCUMENT, link, filename? } or
+ * { format: TEXT, text } (only when the template header has a {{1}}); `buttons`: [{ index, subType:
+ * url|quick_reply|copy_code, value }] for buttons that take a value. `headerImageUrl` is the older
+ * shorthand for an IMAGE header.
+ */
+export async function sendWhatsapp({ phone, templateName, language = "en", variables = [], variableNames = [], headerImageUrl = null, header = null, buttons = [] }) {
+  const components = [];
+  const head = header || (headerImageUrl ? { format: "IMAGE", link: headerImageUrl } : null);
+  if (head?.format === "TEXT" && head.text) components.push({ type: "header", parameters: [{ type: "text", text: String(head.text).slice(0, 60) }] });
+  else if (head?.link && ["IMAGE", "VIDEO", "DOCUMENT"].includes(head.format)) {
+    const kind = head.format.toLowerCase();
+    components.push({ type: "header", parameters: [{ type: kind, [kind]: { link: head.link, ...(kind === "document" && head.filename ? { filename: head.filename } : {}) } }] });
+  }
+  if (variables.length) components.push({ type: "body", parameters: variables.map((text, index) => ({ type: "text", ...(variableNames[index] ? { parameter_name: variableNames[index] } : {}), text: String(text ?? "").slice(0, 1000) })) });
+  for (const button of buttons || []) {
+    if (button?.value == null || button.value === "") continue;
+    const parameter = button.subType === "copy_code" ? { type: "coupon_code", coupon_code: String(button.value).slice(0, 15) }
+      : button.subType === "quick_reply" ? { type: "payload", payload: String(button.value).slice(0, 128) }
+        : { type: "text", text: String(button.value).slice(0, 2000) };
+    components.push({ type: "button", sub_type: button.subType || "url", index: String(button.index ?? 0), parameters: [parameter] });
+  }
+  return postWhatsapp(
+    { to: whatsappAddress(phone), type: "template", template: { name: templateName, language: { code: language }, components } },
+    { to: phone, title: templateName, body: variables.join(" | ") },
+  );
+}
+
+/** A free-form text reply. Meta only delivers it inside the 24-hour customer-service window. */
+export async function sendWhatsappText({ phone, text, previewUrl = true }) {
+  return postWhatsapp({ to: whatsappAddress(phone), type: "text", text: { body: String(text).slice(0, 4096), preview_url: Boolean(previewUrl) } }, { to: phone, title: "text", body: text });
+}
+
+/** An image, document, video or audio by public link (inside the 24-hour window). */
+export async function sendWhatsappMedia({ phone, type, link, caption = null, filename = null }) {
+  if (!["image", "document", "video", "audio"].includes(type)) return { ok: false, error: "Unsupported media type", permanent: true };
+  const media = { link, ...(caption && type !== "audio" ? { caption: String(caption).slice(0, 1024) } : {}), ...(filename && type === "document" ? { filename } : {}) };
+  return postWhatsapp({ to: whatsappAddress(phone), type, [type]: media }, { to: phone, title: type, body: caption || link });
+}
+
+/** Every message template on the WhatsApp Business Account (all pages). */
+export async function fetchWhatsappTemplates() {
+  if (!env.whatsappToken || !env.whatsappWabaId) {
+    const error = new Error("Set WHATSAPP_TOKEN and WHATSAPP_WABA_ID to sync templates from Meta");
+    error.notConfigured = true;
+    throw error;
+  }
+  const items = [];
+  let url = graphUrl(`${env.whatsappWabaId}/message_templates?fields=id,name,language,category,status,rejected_reason,quality_score,components&limit=100`);
+  for (let page = 0; url && page < 50; page += 1) {
+    const response = await http.get(url, graphAuth());
+    items.push(...(response.data?.data || []));
+    url = response.data?.paging?.next || null;
+  }
+  return items;
+}
+
+/** Temporary download link for a media id a customer sent (Meta keeps it for a limited time). */
+export async function whatsappMediaUrl(mediaId) {
+  if (!env.whatsappToken) return null;
+  const response = await http.get(graphUrl(mediaId), graphAuth());
+  return response.data?.url || null;
+}
+
+export const whatsappConfigured = () => Boolean(env.whatsappToken && env.whatsappPhoneNumberId);
 
 // ---- SMS (2Factor transactional / DLT)
 

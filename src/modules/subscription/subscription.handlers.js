@@ -1,6 +1,8 @@
 // Subscription and meal events → notifications (push/inbox, WhatsApp utility and email where set).
 
 const rupees = (paise) => (Number(paise || 0) / 100).toFixed(2).replace(/\.00$/, "");
+/** "1 day", "3 days" (null when unknown, so the template's text stays clean). */
+const daysLabel = (n) => (n == null || Number.isNaN(Number(n)) ? null : `${Number(n)} ${Number(n) === 1 ? "day" : "days"}`);
 
 const TEMPLATE = {
   "subscription.activated": "subscription.activated",
@@ -33,12 +35,14 @@ export function registerHandlers(subscribe) {
         plan: { name: sub.planSnapshot?.name, nextName: event.payload.nextPlanName || sub.scheduledChange?.planName || null },
         subscription: {
           daysLeft: event.payload.daysLeft ?? null,
+          daysLeftLabel: daysLabel(event.payload.daysLeft),
           nextBillingDate: sub.nextBillingDate,
           validTill: sub.validTill,
           resumesOn: sub.pause?.resumesOn || event.payload.resumesOn || null,
           amount: rupees(event.payload.amountPaise ?? sub.renewalPricePaise ?? sub.planSnapshot?.pricePaise),
           paymentUrl: event.payload.paymentUrl || sub.paymentLink?.url || "",
           graceDays: policy.graceDays,
+          graceDaysLabel: daysLabel(policy.graceDays),
         },
       },
       dedupeKey: `sub:${event.payload.subscriptionId}:${event.name}:${event.eventId}`,

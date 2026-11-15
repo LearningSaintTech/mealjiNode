@@ -14,6 +14,7 @@ const PHASE_MODULES = [
   "./modules/payment/paymentMethod.routes.js",
   "./modules/engagement/engagement.routes.js",
   "./modules/experiment/experiment.routes.js",
+  "./modules/whatsapp/whatsapp.routes.js",
 ];
 
 const loaded = await Promise.all(PHASE_MODULES.map(async (path) => {

@@ -17,7 +17,7 @@ const templateSchema = new mongoose.Schema(
     channels: {
       push: { title: String, body: String, imageUrl: String, deepLink: String },
       inapp: { title: String, body: String, icon: String, iconColor: String, deepLink: String },
-      whatsapp: { providerTemplateName: String, language: { type: String, default: "en" }, waCategory: String, variables: [String], approvalStatus: { type: String, default: "pending" } },
+      whatsapp: { providerTemplateName: String, language: { type: String, default: "en" }, waCategory: String, variables: [String], headerImageUrl: String, buttons: { type: [{ _id: false, index: Number, subType: String, value: String }], default: undefined }, approvalStatus: { type: String, default: "pending" } },
       sms: { dltTemplateId: String, senderId: String, text: String },
       email: { subject: String, preheader: String, html: String, text: String, fromName: String },
     },

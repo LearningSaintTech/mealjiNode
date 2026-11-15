@@ -9,6 +9,7 @@ import { UserStats } from "../engagement/traits.service.js";
 import { User } from "../user/user.model.js";
 import { mediaHosts, notify } from "./notification.service.js";
 import { cleanPhones, mediaUrlProblem, placeholders, PERSONAL_VARIABLES } from "./personalize.js";
+import { checkWhatsappContent, previewBody } from "../whatsapp/whatsapp.service.js";
 
 const CHANNELS = ["inapp", "push", "whatsapp", "sms", "email"];
 const MAX_DAYS_AHEAD = 90;
@@ -146,16 +147,36 @@ function checkChannels(channels) {
   return list;
 }
 
+/**
+ * The message for each channel. WhatsApp marketing can only use a template Meta approved, so a
+ * broadcast that includes WhatsApp names one (`input.whatsapp`). A WhatsApp-only broadcast needs
+ * no title or body: the template's text stands in for them (they name it in lists and stats).
+ */
+async function checkMessage(input, channels, category) {
+  let whatsapp = null;
+  if (channels.includes("whatsapp")) {
+    if (!input.whatsapp?.templateName) throw new AppError(422, "WhatsApp needs an approved template: choose one", [{ field: "whatsapp.templateName", message: "Choose a WhatsApp template" }]);
+    whatsapp = await checkWhatsappContent(input.whatsapp, { category });
+  }
+  const whatsappOnly = whatsapp && channels.every((channel) => channel === "whatsapp");
+  const given = input.content || {};
+  const fallback = whatsappOnly && !String(given.title || "").trim()
+    ? { title: `WhatsApp: ${whatsapp.templateName}`.slice(0, 80), body: (previewBody(whatsapp.bodyText, whatsapp.bodyParams, whatsapp.variables) || whatsapp.templateName).slice(0, 500) }
+    : {};
+  const content = checkContent({ ...given, ...fallback });
+  return whatsapp ? { ...content, whatsapp } : content;
+}
+
 function toBroadcast(view, extra = {}) {
   return { broadcastId: view.campaignId, ...view, ...extra };
 }
 
 /** Creates the broadcast and sends it for approval or schedules it (the campaign approval rule applies). */
 export async function createBroadcast(input, actor) {
-  const content = checkContent(input.content);
   const schedule = checkSchedule(input.schedule);
   const channels = checkChannels(input.channels);
   const category = input.category === "transactional" ? "transactional" : "marketing";
+  const content = await checkMessage(input, channels, category);
   const resolved = await resolveAudience(input.audience);
   if (resolved.audience === "users" && !resolved.userIds.length) throw new AppError(422, "None of these people have a MealJi account");
   const throttle = Math.max(10, Math.min(5000, Number(input.throttlePerMinute) || 1000));
@@ -214,13 +235,14 @@ export async function cancelBroadcast(id) {
 
 /** Sends the message to the person composing it (their own name and data), straight away. */
 export async function testBroadcast(input, actor) {
-  const content = checkContent(input.content);
   const category = input.category === "transactional" ? "transactional" : "marketing";
+  const channels = checkChannels(input.channels);
+  const content = await checkMessage(input, channels, category);
   return notify({
     userId: actor.userId,
     templateKey: campaigns.adHocTemplate(category),
     data: { ...content, couponCode: input.couponCode || null },
-    channels: checkChannels(input.channels),
+    channels,
     category: "transactional", // a test always reaches its sender
     ignoreCaps: true,
     respectQuietHours: false,

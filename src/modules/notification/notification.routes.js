@@ -110,9 +110,15 @@ const audienceRules = [
   body("audience.csv").optional().isString().isLength({ max: 5_000_000 }),
 ];
 const contentRules = [
-  body("content").isObject().withMessage("Write the message"),
-  body("content.title").isString(),
-  body("content.body").isString(),
+  // WhatsApp-only broadcasts may leave the title and body out (the template's text is used).
+  body("content").optional().isObject().withMessage("Write the message"),
+  body("content.title").optional().isString(),
+  body("content.body").optional().isString(),
+  body("whatsapp").optional().isObject(),
+  body("whatsapp.templateName").optional().isString().isLength({ max: 512 }),
+  body("whatsapp.language").optional().isString().isLength({ max: 15 }),
+  body("whatsapp.variables").optional().isArray({ max: 60 }),
+  body("whatsapp.buttons").optional().isArray({ max: 10 }),
   body("content.imageUrl").optional({ values: "falsy" }).isString().isLength({ max: 500 }),
   body("content.deepLink").optional({ values: "falsy" }).isString().isLength({ max: 300 }),
   body("channels").optional().isArray({ min: 1, max: 5 }),
@@ -189,7 +195,8 @@ publicNotificationRouter.get("/r/:messageId", asyncHandler(async (req, res) => {
 }));
 
 export const notificationWebhookRouter = Router();
-// WhatsApp Cloud API: verification handshake, delivery receipts and STOP opt-outs.
+// WhatsApp Cloud API: verification handshake, delivery receipts, STOP/START, the support inbox
+// and template status updates (subscribe the app to "messages" and "message_template_status_update").
 notificationWebhookRouter.get("/whatsapp", (req, res) => {
   if (req.query["hub.mode"] === "subscribe" && env.whatsappVerifyToken && req.query["hub.verify_token"] === env.whatsappVerifyToken) return res.send(req.query["hub.challenge"]);
   return res.sendStatus(403);
@@ -202,15 +209,24 @@ notificationWebhookRouter.post("/whatsapp", express.raw({ type: "*/*", limit: "1
     throw new AppError(401, "Not configured");
   }
   const payload = JSON.parse(req.body.toString("utf8") || "{}");
+  const wa = await import("../whatsapp/whatsapp.service.js");
   for (const entry of payload.entry || []) {
     for (const change of entry.changes || []) {
+      // Template approved / rejected / paused, category or quality changes: kept in step with Meta.
+      if (["message_template_status_update", "template_category_update", "message_template_quality_update"].includes(change.field)) {
+        await wa.applyTemplateUpdate(change.field, change.value).catch((err) => wa.logWebhookError(err, change.field));
+        continue;
+      }
       for (const status of change.value?.statuses || []) {
+        await wa.recordStatus(status).catch((err) => wa.logWebhookError(err, "status"));
         const event = { delivered: "delivered", read: "opened" }[status.status];
         const log = await MessageLog.findOne({ providerMessageId: status.id }).lean();
         if (log && event) await notifications.trackMessage(log.messageId, event, { channel: "whatsapp" });
         if (log && status.status === "failed") await MessageLog.updateOne({ _id: log._id }, { $set: { status: "failed", error: status.errors?.[0]?.title || "failed" } });
       }
       for (const message of change.value?.messages || []) {
+        // Every customer message lands in the support inbox (and opens the 24-hour window).
+        await wa.recordInbound(message, change.value?.contacts || []).catch((err) => wa.logWebhookError(err, "message"));
         const text = String(message.text?.body || message.button?.text || "").trim().toUpperCase();
         const phone = String(message.from || "").slice(-10);
         const user = await User.findOne({ phoneNumber: phone }).select("_id").lean();

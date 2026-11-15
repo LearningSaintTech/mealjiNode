@@ -70,11 +70,11 @@ export const DEFAULT_TEMPLATES = {
     channelOrder: ["inapp"],
   },
   "subscription.activated": sub("Meal Ji Plus is active", "Welcome to {{plan.name}}. Pick your meals before each cutoff."),
-  "subscription.renewal_reminder": sub("Renews in {{subscription.daysLeft}} day(s)", "{{plan.name}} renews on {{subscription.nextBillingDate}} for ₹{{subscription.amount}}.", true),
+  "subscription.renewal_reminder": sub("Renews in {{subscription.daysLeftLabel}}", "{{plan.name}} renews on {{subscription.nextBillingDate}} for ₹{{subscription.amount}}.", true),
   "subscription.pre_debit": sub("Upcoming auto-debit", "₹{{subscription.amount}} will be debited on {{subscription.nextBillingDate}} for {{plan.name}}.", true),
   "subscription.payment_link": sub("Pay to continue Meal Ji Plus", "Pay ₹{{subscription.amount}} for your next cycle: {{subscription.paymentUrl}}", true),
   "subscription.renewed": sub("Renewed", "{{plan.name}} renewed until {{subscription.validTill}}."),
-  "subscription.renewal_failed": sub("Renewal failed", "We could not renew {{plan.name}}. Pay within {{subscription.graceDays}} day(s) to keep your meals.", true),
+  "subscription.renewal_failed": sub("Renewal failed", "We could not renew {{plan.name}}. Pay within {{subscription.graceDaysLabel}} to keep your meals.", true),
   "subscription.paused": sub("Subscription paused", "{{plan.name}} is paused until {{subscription.resumesOn}}."),
   "subscription.resumed": sub("Welcome back", "{{plan.name}} is active again."),
   "subscription.cancel_scheduled": sub("Cancellation scheduled", "{{plan.name}} stays active until {{subscription.validTill}}."),
@@ -98,7 +98,11 @@ export const DEFAULT_TEMPLATES = {
   "account.phone_changed": {
     category: "transactional",
     inboxCategory: "account",
-    channels: { sms: { text: "MealJi: your account phone number was changed. If this wasn't you, contact support." } },
+    channels: {
+      sms: { text: "MealJi: your account phone number was changed. If this wasn't you, contact support." },
+      // Also in the app inbox: if the SMS fails, the customer still learns of the change.
+      inapp: { title: "Phone number changed", body: "Your account phone number was changed. If this wasn't you, contact support now.", icon: "shield", iconColor: "#EA580C", deepLink: "mealji://support" },
+    },
     channelOrder: ["sms"],
   },
   // Journeys (marketing: consent, quiet hours and caps apply).

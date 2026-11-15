@@ -136,6 +136,13 @@ export const env = {
   whatsappPhoneNumberId: String(process.env.WHATSAPP_PHONE_NUMBER_ID || "").trim(),
   whatsappAppSecret: String(process.env.WHATSAPP_APP_SECRET || "").trim(),
   whatsappVerifyToken: String(process.env.WHATSAPP_VERIFY_TOKEN || "").trim(),
+  // WhatsApp Business Account id: needed to read the approved templates from Meta.
+  whatsappWabaId: String(process.env.WHATSAPP_WABA_ID || "").trim(),
+  whatsappGraphVersion: String(process.env.WHATSAPP_GRAPH_VERSION || "v20.0").trim(),
+  // Overridable for tests (a local stand-in for graph.facebook.com).
+  whatsappApiBase: String(process.env.WHATSAPP_API_BASE || "https://graph.facebook.com").trim().replace(/\/$/, ""),
+  // Country code put in front of the 10-digit numbers MealJi stores.
+  whatsappCountryCode: String(process.env.WHATSAPP_COUNTRY_CODE || "91").replace(/\D/g, ""),
   smsSenderId: String(process.env.SMS_SENDER_ID || "MEALJI").trim(),
   emailFrom: String(process.env.EMAIL_FROM || "MealJi <no-reply@mealji.local>").trim(),
   sesRegion: String(process.env.SES_REGION || process.env.S3_REGION || "ap-south-1").trim(),

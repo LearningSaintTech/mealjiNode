@@ -619,13 +619,17 @@ export async function pauseOptions(userId) {
   const sub = await requireOwn(userId);
   const policy = await policyFor(sub);
   const startsLater = policy.pauseStarts === "cycle_end";
+  const options = pauseChoices(sub, policy);
+  // Same dates as the options: meals run to the last served day (paid days plus any shifted
+  // meals), and the pause starts the day after, not at the end of the billing period.
+  const startsOn = options[0]?.startsOn;
   return {
     title: "Take a break, not a goodbye",
     subtitle: "Pause deliveries and billing temporarily. Your preferences stay saved.",
-    options: pauseChoices(sub, policy),
+    options,
     startsAt: policy.pauseStarts,
     whilePaused: "No meals will be delivered and no payment will be taken. You can resume anytime from My Subscription.",
-    note: startsLater ? `The pause starts after your paid days end on ${dayMonthYear(sub.currentPeriodEnd)}. You are not charged while paused.` : "The pause starts tomorrow. Your remaining paid days continue after the pause.",
+    note: startsLater && startsOn ? `Your meals continue until ${dayMonthYear(lastServedDay(sub))}; the pause starts on ${dayMonthYear(startsOn)}. You are not charged while paused.` : "The pause starts tomorrow. Your remaining paid days continue after the pause.",
     cancelLabel: "Not now",
   };
 }
