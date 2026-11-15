@@ -41,6 +41,8 @@ async function orderData(orderId) {
   const { Order } = await import("../modules/order/order.model.js");
   const order = await Order.findById(orderId).lean();
   if (!order) return null;
+  const { cancellationView } = await import("../modules/order/order.service.js");
+  const cancelled = cancellationView(order);
   return {
     order: {
       orderId: String(order._id),
@@ -49,6 +51,7 @@ async function orderData(orderId) {
       total: rupees(order.bill?.grandTotalPaise),
       pickupSuffix: order.deliveryMode === "pickup" ? " for pickup" : "",
       refundNote: order.paymentStatus === "paid" || order.refundedPaise ? "Your refund is on its way." : "",
+      cancelNote: cancelled ? `${cancelled.title} ${cancelled.moneyText}` : "",
     },
     raw: order,
   };

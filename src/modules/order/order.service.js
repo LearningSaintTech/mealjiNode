@@ -14,7 +14,7 @@ import { acquireLock, releaseLock, storeGetOptional, storeSet } from "../../infr
 import { roadRoute } from "../../infrastructure/googleMaps.service.js";
 import { distanceKm } from "../../common/geo.js";
 import { publish } from "../../realtime/hub.js";
-import { Address, addressSnapshot } from "../address/address.model.js";
+import { Address, addressSnapshot, displayLabel } from "../address/address.model.js";
 import { buildCart } from "../cart/cart.service.js";
 import { Cart } from "../cart/cart.model.js";
 import { KitchenDish } from "../catalog/catalog.model.js";
@@ -768,7 +768,7 @@ export async function trackingView(userId, orderId) {
     orderId: String(order._id),
     status: order.status,
     kitchen: kitchen ? { name: kitchen.name, latitude: kitchen.latitude, longitude: kitchen.longitude } : null,
-    destination: order.address ? { latitude: order.address.latitude, longitude: order.address.longitude, fullAddress: order.address.fullAddress } : null,
+    destination: order.address ? { latitude: order.address.latitude, longitude: order.address.longitude, fullAddress: order.address.fullAddress, name: displayLabel(order.address) } : null,
     rider: riderView(order),
     ...fields,
     route,

@@ -155,7 +155,9 @@ export async function deleteAccount(userId, { reason = null } = {}) {
   const { currentSubscription } = await import("../subscription/subscription.service.js");
   const plan = await currentSubscription(userId);
   if (plan) {
-    const lastDay = plan.currentPeriodEnd ? ` on ${plan.currentPeriodEnd}` : "";
+    const { dayMonthYear } = await import("../subscription/subscription.service.js");
+    const endsOn = plan.validTill || plan.currentPeriodEnd;
+    const lastDay = endsOn ? ` on ${dayMonthYear(endsOn)}` : "";
     const message = plan.status === "cancel_scheduled"
       ? `Your Meal Ji Plus plan is still running and ends${lastDay}. You can close your account after it ends.`
       : `You have an active Meal Ji Plus plan. Cancel it in My Subscription, then close your account once it ends${lastDay}.`;

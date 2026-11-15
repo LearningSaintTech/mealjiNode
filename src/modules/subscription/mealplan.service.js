@@ -9,6 +9,7 @@ import { currentSubscription, toSubscription } from "./subscription.service.js";
 import { MealSelection, MealSlot, SLOT_KEYS, Subscription } from "./subscription.model.js";
 import { cutoffAt, nextServiceDay, servesOn, validateSelection, weekdayOf } from "./subscription.rules.js";
 import { menuFor, toSlot } from "./slot.service.js";
+import { displayLabel } from "../address/address.model.js";
 
 // ------------------------------------------------------------------ wording
 
@@ -339,7 +340,7 @@ export async function mealTracking(userId, params) {
     status: meal.status,
     statusLabel: MEAL_STATUS_LABELS[meal.status] || meal.status,
     kitchen: kitchen ? { name: kitchen.name, latitude: kitchen.latitude, longitude: kitchen.longitude } : null,
-    destination: meal.address ? { latitude: meal.address.latitude, longitude: meal.address.longitude, fullAddress: meal.address.fullAddress } : null,
+    destination: meal.address ? { latitude: meal.address.latitude, longitude: meal.address.longitude, fullAddress: meal.address.fullAddress, name: displayLabel(meal.address) } : null,
     rider: riderCard(job?.rider, { onTheWay: meal.status === "out_for_delivery" }),
     ...trackingFields(job, { fallbackEta: slot?.windowEnd ? istDateTime(meal.date, slot.windowEnd) : null, active, canCallRider: riderCallable(job) }),
   };

@@ -65,5 +65,14 @@ export function noSelectionOutcome(plan, { autoShiftsThisCycle = 0 }) {
 /** Pause dates from the request and settings. */
 export function pauseDates({ months, startsMode, currentPeriodEnd, today }) {
   const startsOn = startsMode === "next_day" ? addIstDays(today, 1) : addIstDays(currentPeriodEnd, 1);
-  return { startsOn, resumesOn: addIstDays(startsOn, months * 30) };
+  return { startsOn, resumesOn: addMonths(startsOn, months) };
+}
+
+/** Same day `months` later (YYYY-MM-DD); a day the month doesn't have becomes its last day (31 Oct + 1 = 30 Nov). */
+export function addMonths(dateKey, months) {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const first = new Date(Date.UTC(y, m - 1 + months, 1));
+  const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  first.setUTCDate(Math.min(d, lastDay));
+  return first.toISOString().slice(0, 10);
 }

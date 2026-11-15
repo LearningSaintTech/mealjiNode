@@ -33,7 +33,7 @@ export const DEFAULT_TEMPLATES = {
     whatsapp: { providerTemplateName: "order_out_for_delivery", language: "en", waCategory: "utility", variables: ["order.orderNumber"], approvalStatus: "pending" },
   }, "moto"),
   "order.delivered": order("Delivered", "Enjoy your meal! Rate order {{order.orderNumber}} to earn points."),
-  "order.cancelled": order("Order cancelled", "Order {{order.orderNumber}} was cancelled. {{order.refundNote}}"),
+  "order.cancelled": order("Order cancelled", "Order {{order.orderNumber}}: {{order.cancelNote}}"),
   "order.delivery_failed": order("Delivery problem", "We couldn't deliver order {{order.orderNumber}}. Our team will contact you shortly."),
   // Re-booking a rider was given up before pickup (the food is still at the kitchen).
   "order.delivery_delayed": order("Delivery delayed", "We're having trouble finding a rider for order {{order.orderNumber}}. Our team will contact you shortly."),
