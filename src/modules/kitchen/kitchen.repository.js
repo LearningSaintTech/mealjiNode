@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { env } from "../../config/env.js";
 import { Kitchen, kitchenCache } from "./kitchen.model.js";
 
 export const kitchenRepository = {
@@ -53,6 +54,21 @@ export const kitchenRepository = {
   async findActiveById(id) {
     const kitchens = await this.listActiveLocated();
     return kitchens.find((kitchen) => String(kitchen._id) === String(id)) || Kitchen.findById(id).lean();
+  },
+
+  /**
+   * A default active kitchen for guests with no location: the one named by
+   * DEFAULT_KITCHEN_ID when set and active, else the first active located
+   * kitchen, else any active kitchen.
+   */
+  async findDefaultActive() {
+    if (env.defaultKitchenId) {
+      const chosen = await this.findActiveById(env.defaultKitchenId);
+      if (chosen && chosen.status === "active") return chosen;
+    }
+    const located = await this.listActiveLocated();
+    if (located.length) return located[0];
+    return Kitchen.findOne({ status: "active" }).sort({ createdAt: 1 }).lean();
   },
 
   async list({ status, phone, q, page, limit }) {

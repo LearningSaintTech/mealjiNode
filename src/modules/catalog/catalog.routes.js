@@ -3,7 +3,7 @@ import { body, param, query } from "express-validator";
 import { asyncHandler } from "../../common/asyncHandler.js";
 import { AppError } from "../../common/errors/AppError.js";
 import { authFor, has, idParam, ok, ownKitchen, pageQuery, paging } from "../../common/http.js";
-import { authMiddleware } from "../../common/middleware/auth.middleware.js";
+import { authMiddleware, optionalAuth } from "../../common/middleware/auth.middleware.js";
 import { vegFilter, vegMode } from "../../common/vegMode.js";
 import { authorize } from "../../common/middleware/authorize.middleware.js";
 import { validate } from "../../common/middleware/validate.js";
@@ -192,7 +192,9 @@ adminCatalogRouter.post(
 
 // /api/v1 – customer menu for the kitchen that serves them.
 export const customerCatalogRouter = Router();
-customerCatalogRouter.use(authFor(["/menu", "/combos", "/dishes", "/kitchens"], authMiddleware));
+// Guest browsing (App/Play store review): these catalog reads work without a token.
+// A valid token still personalizes them (isFavorite, etc.); no/invalid token = guest.
+customerCatalogRouter.use(authFor(["/menu", "/combos", "/dishes", "/kitchens"], optionalAuth));
 // Veg / All: the saved preference unless the request says veg=true|false.
 customerCatalogRouter.use(vegMode);
 
@@ -202,6 +204,8 @@ async function servingKitchen(req) {
     latitude: req.query.latitude != null ? Number(req.query.latitude) : null,
     longitude: req.query.longitude != null ? Number(req.query.longitude) : null,
     userId: req.auth.userId, user: req.auth.user,
+    // Guests with no location get the default active kitchen so Menu/Dishes/Combos load.
+    allowDefault: !req.auth.userId,
   });
   return String(kitchen._id);
 }

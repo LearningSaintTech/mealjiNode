@@ -810,6 +810,8 @@ export async function customerDish(kitchenId, dishId, { userId = null } = {}) {
   const dish = menu.rawDishes.find((item) => String(item._id) === String(dishId));
   if (!dish) throw new AppError(404, "Dish not found");
   const view = toDish(dish);
+  // Guests always see isFavorite: false; signed-in users see their real state.
+  view.isFavorite = false;
   if (userId) {
     const { Favorite } = await import("../favorites/favorites.model.js");
     view.isFavorite = Boolean(await Favorite.exists({ user: userId, dish: dish._id }));
@@ -832,7 +834,9 @@ export async function customerDish(kitchenId, dishId, { userId = null } = {}) {
 
 /** Adds isFavorite to each dish for this user (one query for the whole list). */
 export async function markFavorites(userId, dishes) {
-  if (!userId || !dishes?.length) return dishes;
+  // Guests (no userId) see every dish as not favourited.
+  if (!userId) return (dishes || []).map((dish) => ({ ...dish, isFavorite: false }));
+  if (!dishes?.length) return dishes;
   const { Favorite } = await import("../favorites/favorites.model.js");
   const ids = dishes.map((dish) => dish.dishId);
   const liked = new Set((await Favorite.find({ user: userId, dish: { $in: ids } }).select("dish").lean()).map((row) => String(row.dish)));

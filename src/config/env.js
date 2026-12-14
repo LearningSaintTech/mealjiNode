@@ -77,6 +77,8 @@ export const env = {
   seedAdminName: process.env.SEED_ADMIN_NAME || "MealJi Admin",
   seedAdminCountryCode: process.env.SEED_ADMIN_COUNTRY_CODE || "+91",
   seedAdminPhone: String(process.env.SEED_ADMIN_PHONE || "").trim(),
+  // Kitchen shown to guests who open the app with no location (empty = first active kitchen).
+  defaultKitchenId: String(process.env.DEFAULT_KITCHEN_ID || "").trim(),
   otpRateLimit: int("OTP_RATE_LIMIT", isProd ? 30 : 100),
   otpRateWindowSec: int("OTP_RATE_WINDOW_SEC", 3600),
   loginRateLimit: int("LOGIN_RATE_LIMIT", isProd ? 40 : 120),
