@@ -387,7 +387,11 @@ export async function homeFor(user, { latitude = null, longitude = null, veg = n
     // A picked point is served on its own; otherwise saved location, then address.
     // A guest (no userId) with no point falls back to the default active kitchen.
     serving = await resolveCustomerKitchen(hasPoint ? { latitude, longitude } : { userId, user, allowDefault: !userId });
-    serviceability = await serviceabilityAt({ ...serving.point, userId, kitchenId: pickedKitchenId });
+    // The default kitchen has no customer point: check it at the kitchen itself so the
+    // guest home shows its menu (flagged so the app can still ask for a location).
+    const point = serving.point || { latitude: serving.kitchen.latitude, longitude: serving.kitchen.longitude };
+    serviceability = await serviceabilityAt({ ...point, userId, kitchenId: pickedKitchenId });
+    if (!serving.point) serviceability = { ...serviceability, defaultKitchen: true };
   } catch (err) {
     if (err.statusCode !== 409 && err.statusCode !== 400) throw err;
     if (hasPoint) {
