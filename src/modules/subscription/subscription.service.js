@@ -253,7 +253,7 @@ async function checkoutLocked(userId, input) {
   };
 }
 
-async function invoiceCycle(sub, payment) {
+async function invoiceCycle(sub, payment, { description = null } = {}) {
   try {
     const tax = (await resolveSetting("tax", { kitchenId: sub.kitchen })).values;
     const rate = Number(tax.foodGstPercent ?? 5);
@@ -268,7 +268,7 @@ async function invoiceCycle(sub, payment) {
       kitchenId: sub.kitchen,
       periodLabel: `${sub.currentPeriodStart} to ${sub.currentPeriodEnd}`,
       customer: { name: user?.name, phone: user?.phoneNumber, email: user?.email || null, address: sub.address?.fullAddress, state: sub.address?.state },
-      lines: [{ description: `MealJi Plus ${sub.planSnapshot.name} (cycle ${sub.cycle})`, sac: tax.foodSac || "996331", qty: 1, unitPaise: taxable, taxablePaise: taxable, ratePercent: rate, cgstPaise: half, sgstPaise: gst - half, igstPaise: 0, totalPaise: payment.amountPaise }],
+      lines: [{ description: description || `MealJi Plus ${sub.planSnapshot.name} (cycle ${sub.cycle})`, sac: tax.foodSac || "996331", qty: 1, unitPaise: taxable, taxablePaise: taxable, ratePercent: rate, cgstPaise: half, sgstPaise: gst - half, igstPaise: 0, totalPaise: payment.amountPaise }],
       totals: { taxablePaise: taxable, cgstPaise: half, sgstPaise: gst - half, igstPaise: 0, totalPaise: payment.amountPaise },
       placeOfSupply: sub.address?.state || null,
     });
@@ -281,6 +281,7 @@ async function invoiceCycle(sub, payment) {
 
 /** A captured subscription payment: first activation or a renewal cycle. */
 export async function onSubscriptionPaymentCaptured(payment) {
+  if (payment.raw?.purpose === "upgrade") return applyUpgrade(payment);
   if ((payment.cycle || 0) > 1) return applyCapture(payment);
   // First payments of one customer are applied one at a time, so two paid
   // checkouts can never both become live plans.
@@ -471,6 +472,8 @@ async function replaceStaleLink(sub) {
 }
 
 export async function onSubscriptionPaymentFailed(payment, reason) {
+  // A failed or cancelled upgrade payment is not a missed renewal: the current plan stays as it is.
+  if (payment.raw?.purpose === "upgrade") return;
   const found = await Subscription.findById(payment.refId).select("_id status").lean();
   if (!found || found.status === "pending_payment") return;
   await withSubLock(found, async (sub) => {
@@ -802,12 +805,15 @@ export async function changePlanOptions(userId) {
   const plans = await plansForKitchen(sub.kitchen);
   const current = sub.planSnapshot.planCode;
   const scheduled = sub.scheduledChange?.plan ? String(sub.scheduledChange.plan) : null;
+  const currentPrice = sub.renewalPricePaise ?? sub.planSnapshot.pricePaise;
   return {
     title: "Choose a plan that fits",
-    plans: plans.map((plan) => ({ ...plan, isCurrent: plan.planCode === current, isScheduled: plan.planId === scheduled, priceText: perCycleText(plan), featuresLabel: featuresText(plan), diffPaise: plan.pricePaise - (sub.renewalPricePaise ?? sub.planSnapshot.pricePaise) })),
+    plans: plans.map((plan) => ({ ...plan, isCurrent: plan.planCode === current, isScheduled: plan.planId === scheduled, priceText: perCycleText(plan), featuresLabel: featuresText(plan), diffPaise: plan.pricePaise - currentPrice, chargeTodayPaise: Math.max(plan.pricePaise - currentPrice, 0) })),
     effectiveOn,
     effectiveOnText: dayMonthYear(effectiveOn),
-    note: immediate ? "Your new plan starts today. The new price applies from your next bill." : `Your new plan begins on ${dayMonthYear(effectiveOn)}. No charge today.`,
+    note: immediate
+      ? "Your new plan starts today. For an upgrade you pay the price difference now; the new price applies from your next bill."
+      : `Upgrades start today when you pay the price difference. Other changes begin on ${dayMonthYear(effectiveOn)} with no charge today.`,
     keepLabel: `Keep ${shortPlanName(sub.planSnapshot.name)} Plan`,
     canChange: ["active", "pause_scheduled", "paused"].includes(sub.status),
   };
@@ -826,21 +832,28 @@ export async function changePlanPreview(userId, planCode) {
   if (String(next._id) === String(sub.plan)) throw new AppError(409, "You are already on this plan");
   const available = await plansForKitchen(sub.kitchen);
   if (!available.some((plan) => plan.planCode === next.code)) throw new AppError(409, "This plan is not available at your address");
-  const { effectiveOn, immediate } = await changeContext(sub);
+  const context = await changeContext(sub);
   const diff = next.pricePaise - (sub.renewalPricePaise ?? sub.planSnapshot.pricePaise);
+  // An upgrade is paid now (only the price difference) and starts today, whatever the
+  // plan-change setting: a next-cycle start would make the renewal charge the difference again.
+  const upgrade = diff > 0;
+  const effectiveOn = upgrade ? istDateKey() : context.effectiveOn;
+  const immediate = upgrade || context.immediate;
   return {
     current: toSubscription(sub).plan,
     next: toPlan(next),
     effectiveOn,
     effectiveOnText: dayMonthYear(effectiveOn),
-    chargeTodayPaise: 0,
+    chargeTodayPaise: upgrade ? diff : 0,
     nextChargePaise: next.pricePaise,
     diffPaise: diff,
     // Footer: “Standard Monthly • ₹4,499 / month”, “+₹1,000”, “Continue with Standard”.
     summaryLabel: `${next.name} • ${perCycleText(next)}`,
     diffLabel: `${diff > 0 ? "+" : diff < 0 ? "-" : ""}${rupeeText(Math.abs(diff))}`,
-    continueLabel: `Continue with ${shortPlanName(next.name)}`,
-    note: immediate ? "Your plan changes today; the new price applies from your next bill." : `Your new plan begins on ${dayMonthYear(effectiveOn)}. No charge today.`,
+    continueLabel: upgrade ? `Pay ${rupeeText(diff)} & Upgrade` : `Continue with ${shortPlanName(next.name)}`,
+    note: upgrade
+      ? `Pay the ${rupeeText(diff)} difference now and ${shortPlanName(next.name)} starts today. From your next bill you pay ${perCycleText(next)}.`
+      : immediate ? "Your plan changes today; the new price applies from your next bill." : `Your new plan begins on ${dayMonthYear(effectiveOn)}. No charge today.`,
   };
 }
 
@@ -854,6 +867,69 @@ async function syncMandateAmount(sub, amountPaise, planName) {
     logger.warn({ err: err.message, subscriptionId: String(sub._id) }, "Mandate amount update failed; switching to payment links");
     await dropMandate(sub, "link (autopay amount could not be changed)");
   }
+}
+
+/** Razorpay order for the price difference of an upgrade. The plan is not changed here. */
+async function createUpgradePayment(sub, next, preview) {
+  const amountPaise = preview.chargeTodayPaise;
+  const user = await User.findById(sub.user).lean();
+  const gateway = await createGatewayOrder({ amountPaise, receipt: `UPG-${String(sub._id).slice(-10)}-${Date.now().toString(36)}`, notes: { subscriptionId: String(sub._id), purpose: "upgrade", planCode: next.code } });
+  const payment = await Payment.create({
+    user: sub.user,
+    refType: "subscription",
+    refId: sub._id,
+    kitchen: sub.kitchen,
+    amountPaise,
+    gateway: gateway.gateway,
+    gatewayOrderId: gateway.gatewayOrderId,
+    raw: { purpose: "upgrade", upgradePlanId: String(next._id), upgradePlanCode: next.code, effectiveOn: preview.effectiveOn, fromPricePaise: next.pricePaise - amountPaise },
+  });
+  return {
+    upgradeRequired: true,
+    subscription: toSubscription(sub),
+    payment: { paymentId: String(payment._id), gateway: gateway.gateway, keyId: gateway.keyId, gatewayOrderId: gateway.gatewayOrderId, amountPaise, currency: "INR", prefill: { name: user?.name, contact: user?.phoneNumber, email: user?.email || null }, description: `MealJi Plus Upgrade – ${next.name}` },
+  };
+}
+
+/** A captured upgrade payment: switch the plan once, or give the money back. */
+async function applyUpgrade(payment) {
+  const found = await Subscription.findById(payment.refId).select("_id").lean();
+  if (!found) return refundExtraPayment(payment, null, "Upgrade payment for a plan that no longer exists");
+  return withSubLock(found, (sub) => applyUpgradeLocked(sub, payment));
+}
+
+async function applyUpgradeLocked(sub, payment) {
+  const paymentNote = `payment ${payment._id}`;
+  // Already applied by this payment (webhook and app verify both arrive).
+  if ((sub.history || []).some((entry) => entry.event === "plan_upgraded" && entry.note?.endsWith(paymentNote))) return;
+  if (!LIVE.includes(sub.status)) {
+    log(sub, "upgrade_payment_refunded", "plan not active");
+    await sub.save();
+    return refundExtraPayment(payment, sub, "The plan is no longer active");
+  }
+  const next = await SubscriptionPlan.findById(payment.raw.upgradePlanId).lean();
+  const currentPrice = sub.renewalPricePaise ?? sub.planSnapshot.pricePaise;
+  // The plan is gone, the member is already on it, or the plan changed after this payment
+  // was started (e.g. two upgrades paid): the difference it paid is no longer right.
+  const quotedFrom = payment.raw.fromPricePaise;
+  if (!next || String(sub.plan) === String(next._id) || next.pricePaise <= currentPrice || (Number.isInteger(quotedFrom) && quotedFrom !== currentPrice)) {
+    log(sub, "upgrade_payment_refunded", next ? `${next.name}: plan changed since payment started` : "plan not found");
+    await sub.save();
+    return refundExtraPayment(payment, sub, "This upgrade no longer applies to your plan");
+  }
+  const fromName = sub.planSnapshot.name;
+  sub.plan = next._id;
+  sub.planSnapshot = planSnapshot(next);
+  sub.renewalPricePaise = next.pricePaise;
+  // A change planned earlier (e.g. a downgrade) is replaced by this upgrade.
+  sub.scheduledChange = undefined;
+  log(sub, "plan_upgraded", `${fromName} → ${next.name}, ${paymentNote}`, "customer");
+  await syncMandateAmount(sub, next.pricePaise, next.name);
+  await replaceStaleLink(sub);
+  await sub.save();
+  await syncUser(sub);
+  await invoiceCycle(sub, payment, { description: `MealJi Plus upgrade: ${fromName} to ${next.name}` });
+  await emit("subscription.plan_changed", sub, { fromPlanName: fromName, amountPaise: payment.amountPaise });
 }
 
 export function changePlan(userId, planCode) {
@@ -872,6 +948,8 @@ export function changePlan(userId, planCode) {
     }
     const preview = await changePlanPreview(sub, code);
     const next = await SubscriptionPlan.findById(preview.next.planId).lean();
+    // Upgrade: nothing changes until the difference is paid (applyUpgrade does it then).
+    if (preview.chargeTodayPaise > 0) return createUpgradePayment(sub, next, preview);
     if (preview.effectiveOn === istDateKey()) {
       sub.plan = next._id;
       sub.planSnapshot = planSnapshot(next);

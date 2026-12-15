@@ -48,9 +48,11 @@ export async function invoiceOrder(order) {
 export async function onPaymentCaptured(payment, { gatewayPaymentId = null, method = null, raw = null } = {}) {
   const claimed = await Payment.findOneAndUpdate(
     { _id: payment._id, status: { $in: ["created", "failed"] } },
-    { $set: { status: "captured", capturedAt: new Date(), gatewayPaymentId: gatewayPaymentId || payment.gatewayPaymentId, ...(method ? { method } : {}), ...(raw ? { raw } : {}), failureReason: null, applyState: "pending" } },
+    { $set: { status: "captured", capturedAt: new Date(), gatewayPaymentId: gatewayPaymentId || payment.gatewayPaymentId, ...(method ? { method } : {}), failureReason: null, applyState: "pending" } },
     { new: true },
   );
+  // Gateway details (fee, tax) are added to raw, never replacing what is already there (an upgrade's purpose and plan).
+  if (claimed && raw) await Payment.updateOne({ _id: claimed._id }, [{ $set: { raw: { $mergeObjects: [{ $ifNull: ["$raw", {}] }, { $literal: raw }] } } }]);
   if (!claimed) {
     // Already captured. If its order or plan was never updated (a crash or a busy
     // lock last time), a retry of the webhook / verify call finishes the job.
