@@ -3,7 +3,7 @@ import { body, param, query } from "express-validator";
 import { asyncHandler } from "../../common/asyncHandler.js";
 import { AppError } from "../../common/errors/AppError.js";
 import { authFor, has, idParam, ok, ownKitchen, pageQuery, paging } from "../../common/http.js";
-import { authMiddleware } from "../../common/middleware/auth.middleware.js";
+import { authMiddleware, optionalAuth } from "../../common/middleware/auth.middleware.js";
 import { authorize } from "../../common/middleware/authorize.middleware.js";
 import { idempotent } from "../../common/middleware/idempotency.js";
 import { validate } from "../../common/middleware/validate.js";
@@ -25,10 +25,13 @@ const slotParam = param("slot").isIn(SLOT_KEYS);
 
 // ------------------------------------------------------------------ customer
 const customer = Router();
-customer.use(authFor(["/subscription-plans", "/subscriptions"], authMiddleware));
+// Account-specific subscription endpoints stay protected.
+customer.use(authFor(["/subscriptions"], authMiddleware));
+// Guest browsing (App/Play store review): plan listings and details load without a token.
+customer.use(authFor(["/subscription-plans"], optionalAuth));
 
 customer.get("/subscription-plans", query("kitchenId").optional({ values: "falsy" }).isMongoId(), validate, asyncHandler(async (req, res) => {
-  const resolved = await resolveCustomerKitchen({ kitchenId: req.query.kitchenId || null, userId: req.auth.userId, user: req.auth.user }).catch(() => null);
+  const resolved = await resolveCustomerKitchen({ kitchenId: req.query.kitchenId || null, userId: req.auth.userId, user: req.auth.user, allowDefault: !req.auth.userId }).catch(() => null);
   return ok(res, await plans.plansForKitchen(resolved?.kitchen?._id || null), "Plans fetched.");
 }));
 customer.get("/subscription-plans/:code", param("code").isString().isLength({ max: 30 }), query("kitchenId").optional({ values: "falsy" }).isMongoId(), validate, asyncHandler(async (req, res) => {
@@ -36,7 +39,7 @@ customer.get("/subscription-plans/:code", param("code").isString().isLength({ ma
   const plan = await SubscriptionPlan.findOne({ code: req.params.code.toUpperCase(), status: "active" }).lean();
   if (!plan) throw new AppError(404, "Plan not found");
   // Plan details “Available Categories”: from the kitchen serving the customer.
-  const kitchen = await resolveCustomerKitchen({ kitchenId: req.query.kitchenId || null, userId: req.auth.userId, user: req.auth.user }).then((found) => found.kitchen, () => null);
+  const kitchen = await resolveCustomerKitchen({ kitchenId: req.query.kitchenId || null, userId: req.auth.userId, user: req.auth.user, allowDefault: !req.auth.userId }).then((found) => found.kitchen, () => null);
   return ok(res, { ...plans.toPlan(plan), categories: await plans.planCategories(plan, kitchen?._id || null) }, "Plan fetched.");
 }));
 customer.get(

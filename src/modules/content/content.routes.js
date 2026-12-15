@@ -4,7 +4,7 @@ import { asyncHandler } from "../../common/asyncHandler.js";
 import { AppError } from "../../common/errors/AppError.js";
 import { authFor, idParam, ok } from "../../common/http.js";
 import { accountLimiter } from "../../infrastructure/rateLimit.js";
-import { authMiddleware } from "../../common/middleware/auth.middleware.js";
+import { authMiddleware, optionalAuth } from "../../common/middleware/auth.middleware.js";
 import { authorize } from "../../common/middleware/authorize.middleware.js";
 import { validate } from "../../common/middleware/validate.js";
 import { recordAudit } from "../audit/audit.service.js";
@@ -24,7 +24,8 @@ publicContentRouter.get("/onboarding/slides", asyncHandler(async (req, res) => {
 
 // Customer.
 export const customerContentRouter = Router();
-customerContentRouter.use(authFor(["/home", "/kitchen-about", "/banners"], authMiddleware));
+// Guest browsing (App/Play store review): home, banners and kitchen-about load without a token.
+customerContentRouter.use(authFor(["/home", "/kitchen-about", "/banners"], optionalAuth));
 customerContentRouter.get(
   "/home",
   query("latitude").optional().isFloat({ min: -90, max: 90 }).toFloat(),
@@ -46,7 +47,7 @@ customerContentRouter.get(
   asyncHandler(async (req, res) => ok(res, await content.bannersForCustomer(req.auth.user, { placement: req.query.placement, kitchenId: req.query.kitchenId || null }), "Banners fetched.")),
 );
 customerContentRouter.get("/kitchen-about", query("kitchenId").optional({ values: "falsy" }).isMongoId(), validate, asyncHandler(async (req, res) => {
-  const { kitchen } = await resolveCustomerKitchen({ kitchenId: req.query.kitchenId || null, userId: req.auth.userId, user: req.auth.user });
+  const { kitchen } = await resolveCustomerKitchen({ kitchenId: req.query.kitchenId || null, userId: req.auth.userId, user: req.auth.user, allowDefault: !req.auth.userId });
   const view = toKitchen(kitchen);
   return ok(res, { kitchenId: view.kitchenId, name: view.name, area: view.area, city: view.city, ...view.about, ratingAvg: Math.round((view.ratingAvg || 0) * 10) / 10, ratingCount: view.ratingCount, opensAt: view.opensAt, closesAt: view.closesAt, open24Hours: Boolean(view.open24Hours) }, "About fetched.");
 }));

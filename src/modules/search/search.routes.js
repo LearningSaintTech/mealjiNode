@@ -4,7 +4,7 @@ import { body, param, query } from "express-validator";
 import { asyncHandler } from "../../common/asyncHandler.js";
 import { AppError } from "../../common/errors/AppError.js";
 import { authFor, idParam, ok } from "../../common/http.js";
-import { authMiddleware } from "../../common/middleware/auth.middleware.js";
+import { authMiddleware, optionalAuth } from "../../common/middleware/auth.middleware.js";
 import { authorize } from "../../common/middleware/authorize.middleware.js";
 import { validate } from "../../common/middleware/validate.js";
 import { memoCache } from "../../common/memoCache.js";
@@ -174,6 +174,8 @@ async function zeroResultHelp(kitchenId, userId, vegOnly = false) {
 // user's search from the last minute replaces it instead of adding a new row.
 const TYPING_WINDOW_MS = 60_000;
 async function logSearch({ userId, kitchenId, q, results }) {
+  // Guests are not tracked (every guest shares user:null), so no search history row.
+  if (!userId) return null;
   const normalized = normalize(q);
   const last = await SearchLog.findOne({ user: userId, createdAt: { $gte: new Date(Date.now() - TYPING_WINDOW_MS) } }).sort({ createdAt: -1 });
   if (last && !last.clickedDish && (normalized.startsWith(last.normalized) || last.normalized.startsWith(normalized))) {
@@ -190,7 +192,8 @@ async function logSearch({ userId, kitchenId, q, results }) {
 // ------------------------------------------------------------------ routes
 
 const customer = Router();
-customer.use(authFor(["/search"], authMiddleware));
+// Guest browsing (App/Play store review): dish search works without a token.
+customer.use(authFor(["/search"], optionalAuth));
 customer.use(vegMode);
 customer.get(
   "/search",
@@ -208,7 +211,7 @@ customer.get(
       kitchenId: req.query.kitchenId || null,
       latitude: req.query.latitude != null ? Number(req.query.latitude) : null,
       longitude: req.query.longitude != null ? Number(req.query.longitude) : null,
-      userId: req.auth.userId, user: req.auth.user,
+      userId: req.auth.userId, user: req.auth.user, allowDefault: !req.auth.userId,
     });
     const kitchenId = String(kitchen._id);
     const { q, sort, page = 1, limit = 40, kitchenId: _k, latitude, longitude, ...filters } = req.query;
@@ -229,7 +232,7 @@ customer.get(
     return ok(res, {
       query: q,
       vegOnly: req.vegOnly,
-      searchId: String(log._id),
+      searchId: log ? String(log._id) : null,
       total,
       ...data,
       ...help,

@@ -155,7 +155,7 @@ export async function serviceabilityForPincode(pincode, { userId = null, geocode
  * the kitchen covering the given point, their current location, or their
  * default address. Throws 409 NOT_SERVICEABLE when nothing covers them.
  */
-export async function resolveCustomerKitchen({ kitchenId = null, latitude = null, longitude = null, userId = null, user = null }) {
+export async function resolveCustomerKitchen({ kitchenId = null, latitude = null, longitude = null, userId = null, user = null, allowDefault = false }) {
   if (kitchenId) {
     const kitchen = await kitchenRepository.findActiveById(kitchenId);
     if (!kitchen || kitchen.status !== "active") throw new AppError(404, "Kitchen not found");
@@ -179,7 +179,16 @@ export async function resolveCustomerKitchen({ kitchenId = null, latitude = null
     const address = await Address.findOne({ user: userId, deletedAt: null }).sort({ isDefault: -1, updatedAt: -1 }).lean();
     if (address) points.push(address);
   }
-  if (!points.length) throw new AppError(400, "Set your location to see the menu");
+  if (!points.length) {
+    // A guest with no location (and no chosen kitchen) still gets a default active
+    // kitchen so Home, Menu, Dishes and Plans load. A chosen-but-unserved point
+    // below still returns NOT_SERVICEABLE; only the "no signal at all" case defaults.
+    if (allowDefault) {
+      const kitchen = await kitchenRepository.findDefaultActive();
+      if (kitchen) return { kitchen, distanceKm: null, point: null };
+    }
+    throw new AppError(400, "Set your location to see the menu");
+  }
   for (const point of points) {
     const match = await kitchenForPoint(point.latitude, point.longitude);
     // `point` = where the customer is (for distance, ETA and "Deliver to").

@@ -336,13 +336,13 @@ async function safely(label, work, fallback = null) {
 export async function bannersForCustomer(user, { placement, kitchenId = null }) {
   if (!BANNER_PLACEMENTS.includes(placement)) throw new AppError(422, `placement: ${BANNER_PLACEMENTS.join(", ")}`);
   const { resolveCustomerKitchen } = await import("../serviceability/serviceability.service.js");
-  const userId = String(user._id);
+  const userId = user ? String(user._id) : null;
   const [shared, serving, segmentIds] = await Promise.all([
     sharedContent(),
-    safely("banner kitchen", () => resolveCustomerKitchen({ kitchenId, userId, user }), null),
-    safely("segments", async () => (await import("../engagement/segment.service.js")).segmentIdsForUser(userId), []),
+    safely("banner kitchen", () => resolveCustomerKitchen({ kitchenId, userId, user, allowDefault: !userId }), null),
+    safely("segments", async () => (userId ? (await import("../engagement/segment.service.js")).segmentIdsForUser(userId) : []), []),
   ]);
-  const city = serving?.kitchen.city || user.currentLocation?.city || null;
+  const city = serving?.kitchen.city || user?.currentLocation?.city || null;
   const live = bannersFor(shared.banners, { placement, kitchenId: serving ? String(serving.kitchen._id) : null, city, segmentIds });
   const hidden = await safely("first-order offers", () => usedFirstOrderCodes(userId, live), new Set());
   return live.filter(notUsedUp(hidden)).filter(notForMembers(user)).map(toPublicBanner);
@@ -359,13 +359,16 @@ const near = (a, b) => a && b && Math.abs(a.latitude - b.latitude) < 0.001 && Ma
 /** The "Deliver to" pill: the saved address or saved location at this point. */
 async function deliverToFor(user, point, kitchen) {
   if (!point) return null;
-  const { Address } = await import("../address/address.model.js");
-  const address = await Address.findOne({ user: user._id, deletedAt: null, latitude: { $gte: point.latitude - 0.001, $lte: point.latitude + 0.001 }, longitude: { $gte: point.longitude - 0.001, $lte: point.longitude + 0.001 } }).sort({ isDefault: -1 }).lean();
-  if (address) {
-    const label = address.label === "other" ? address.customLabel || "Other" : address.label === "work" ? "Work" : "Home";
-    return { source: "address", addressId: String(address._id), label, line: [address.locality, address.city].filter(Boolean).join(", "), city: address.city };
+  // A guest has no saved address or location: fall back to the kitchen's area below.
+  if (user?._id) {
+    const { Address } = await import("../address/address.model.js");
+    const address = await Address.findOne({ user: user._id, deletedAt: null, latitude: { $gte: point.latitude - 0.001, $lte: point.latitude + 0.001 }, longitude: { $gte: point.longitude - 0.001, $lte: point.longitude + 0.001 } }).sort({ isDefault: -1 }).lean();
+    if (address) {
+      const label = address.label === "other" ? address.customLabel || "Other" : address.label === "work" ? "Work" : "Home";
+      return { source: "address", addressId: String(address._id), label, line: [address.locality, address.city].filter(Boolean).join(", "), city: address.city };
+    }
   }
-  const location = user.currentLocation;
+  const location = user?.currentLocation;
   if (near(location, point)) return { source: "location", addressId: null, label: location.area || location.city || "Current location", line: location.locationText || null, city: location.city || null };
   return { source: "point", addressId: null, label: kitchen?.area || "Selected location", line: null, city: kitchen?.city || null };
 }
@@ -379,16 +382,21 @@ export async function homeFor(user, { latitude = null, longitude = null, veg = n
   const { resolveCustomerKitchen, serviceabilityAt } = await import("../serviceability/serviceability.service.js");
   const catalog = await import("../catalog/catalog.service.js");
   const shared = await sharedContent();
-  const userId = String(user._id);
+  const userId = user ? String(user._id) : null;
   const hasPoint = latitude != null && longitude != null;
-  const vegOnly = veg == null ? Boolean(user.preferences?.vegOnly) : veg === true || veg === "true";
+  const vegOnly = veg == null ? Boolean(user?.preferences?.vegOnly) : veg === true || veg === "true";
 
   let serving = null;
   let serviceability = null;
   try {
     // A picked point is served on its own; otherwise saved location, then address.
-    serving = await resolveCustomerKitchen(hasPoint ? { latitude, longitude } : { userId, user });
-    serviceability = await serviceabilityAt({ ...serving.point, userId, kitchenId: pickedKitchenId });
+    // A guest (no userId) with no point falls back to the default active kitchen.
+    serving = await resolveCustomerKitchen(hasPoint ? { latitude, longitude } : { userId, user, allowDefault: !userId });
+    // The default kitchen has no customer point: check it at the kitchen itself so the
+    // guest home shows its menu (flagged so the app can still ask for a location).
+    const point = serving.point || { latitude: serving.kitchen.latitude, longitude: serving.kitchen.longitude };
+    serviceability = await serviceabilityAt({ ...point, userId, kitchenId: pickedKitchenId });
+    if (!serving.point) serviceability = { ...serviceability, defaultKitchen: true };
   } catch (err) {
     if (err.statusCode !== 409 && err.statusCode !== 400) throw err;
     if (hasPoint) {
@@ -400,7 +408,7 @@ export async function homeFor(user, { latitude = null, longitude = null, veg = n
   }
   // Every section follows the kitchen in the header (serviceability made the final pick).
   const kitchenId = serviceability?.serviceable ? serviceability.kitchen.kitchenId : null;
-  const city = serviceability?.kitchen?.city || user.currentLocation?.city || null;
+  const city = serviceability?.kitchen?.city || user?.currentLocation?.city || null;
   const segmentIds = await safely("segments", async () => (await import("../engagement/segment.service.js")).segmentIdsForUser(userId), []);
   const vegFilter = (items) => (vegOnly ? items.filter((item) => item.isVeg) : items);
   const hiddenOffers = await safely("first-order offers", () => usedFirstOrderCodes(userId, shared.banners), new Set());
@@ -446,7 +454,7 @@ export async function homeFor(user, { latitude = null, longitude = null, veg = n
     sectionsWork,
     safely("cart", async () => {
       // Meal Ji Plus members get free delivery already: the bar shows no “₹X more”.
-      const plus = user.subscription?.status === "active" && kitchenId
+      const plus = user?.subscription?.status === "active" && kitchenId
         && (await (await import("../settings/settings.service.js")).resolveSetting("pricing", { kitchenId })).values.plusFreeDelivery;
       return (await import("../cart/cart.service.js")).cartSummary(userId, { kitchenId, freeDeliveryAbovePaise: serviceability?.freeDeliveryAbovePaise ?? null, minOrderPaise: serviceability?.minOrderPaise || 0, deliveryAlwaysFree: Boolean(plus) });
     }, null),
@@ -459,7 +467,7 @@ export async function homeFor(user, { latitude = null, longitude = null, veg = n
   return {
     // Seasonal header (gradient/image, status bar, promo card with two images).
     header: toHeaderTheme(pickTheme(shared.themes || [], { city })),
-    greeting: greeting(user.name),
+    greeting: greeting(user?.name),
     // Admin-editable copy (Settings → App).
     headline: appCopy?.homeHeadline || "What are you craving today?",
     searchPlaceholder: appCopy?.searchPlaceholder || "Search for dishes, biryani, meals...",
