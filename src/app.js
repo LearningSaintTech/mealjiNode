@@ -33,6 +33,7 @@ import { adminReportRouter, kitchenReportRouter } from "./modules/report/report.
 import uploadRoutes from "./modules/upload/upload.routes.js";
 import { LOCAL_DIR, signedFileUrl } from "./modules/upload/upload.service.js";
 import { adminKitchenExtrasRouter, kitchenExtrasRouter } from "./modules/kitchen/kitchen.extras.routes.js";
+import { shareRouter } from "./modules/share/share.routes.js";
 import { mountPhaseRoutes } from "./routes.phases.js";
 
 export function createApp() {
@@ -137,6 +138,7 @@ export function createApp() {
     });
   }
   app.use("/", publicNotificationRouter);
+  app.use("/", shareRouter);
 
   app.use("/api/v1/app", recordMountPath, appRoutes);
   app.use("/api/v1/auth", recordMountPath, authRoutes);

@@ -106,7 +106,7 @@ export const env = {
 
   // Public origin of this API (links in emails, local upload URLs, webhooks).
   publicBaseUrl: String(process.env.PUBLIC_BASE_URL || `http://localhost:${int("PORT", 4000)}`).trim().replace(/\/$/, ""),
-  // Website for shared links (dish share, referral invite). Empty: links are not offered yet.
+  // Origin for shared links (dish share, referral invite), served by modules/share. Empty: no links.
   shareBaseUrl: String(process.env.SHARE_BASE_URL || "").trim().replace(/\/$/, ""),
 
   // File storage: "local" writes under ./uploads (development); "s3" uses pre-signed PUTs.
