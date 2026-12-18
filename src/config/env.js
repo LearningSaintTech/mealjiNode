@@ -108,6 +108,8 @@ export const env = {
   publicBaseUrl: String(process.env.PUBLIC_BASE_URL || `http://localhost:${int("PORT", 4000)}`).trim().replace(/\/$/, ""),
   // Origin for shared links (dish share, referral invite), served by modules/share. Empty: no links.
   shareBaseUrl: String(process.env.SHARE_BASE_URL || "").trim().replace(/\/$/, ""),
+  // SHA-256 certificates the Android app is signed with; only these open shared links directly.
+  androidAppCertSha256: String(process.env.ANDROID_APP_CERT_SHA256 || "").split(",").map((cert) => cert.trim().toUpperCase()).filter(Boolean),
 
   // File storage: "local" writes under ./uploads (development); "s3" uses pre-signed PUTs.
   storageDriver: String(process.env.STORAGE_DRIVER || "local").trim(),

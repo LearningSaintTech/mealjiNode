@@ -1,4 +1,6 @@
-const ANDROID_PACKAGE = "com.mealji";
+import { createHash } from "node:crypto";
+
+export const ANDROID_PACKAGE = "com.mealji";
 const PLAY_STORE_URL = `https://play.google.com/store/apps/details?id=${ANDROID_PACKAGE}`;
 const WEBSITE_URL = "https://mealji.in";
 
@@ -13,8 +15,15 @@ export function openAppUrl(path, userAgent = "") {
   return `mealji://${path}`;
 }
 
+/**
+ * Presses the button once when an Android browser shows the page: the app, or the Play Store without
+ * it. Not on iPhone, where a missing app shows an error. Skipped on reload and Back.
+ */
+const AUTO_OPEN = 'var k="opened:"+location.pathname;try{if(!sessionStorage.getItem(k)){sessionStorage.setItem(k,"1");location.href=document.querySelector(".button").href}}catch(e){}';
+export const AUTO_OPEN_CSP = `'sha256-${createHash("sha256").update(AUTO_OPEN).digest("base64")}'`;
+
 /** The page behind a shared link. The og: tags make the preview card in WhatsApp and others. */
-export function sharePage({ title, description, imageUrl, pageUrl, appPath, buttonLabel, userAgent = "" }) {
+export function sharePage({ title, description, imageUrl, pageUrl, appPath, buttonLabel, autoOpen = false, userAgent = "" }) {
   const image = /^https:\/\//.test(imageUrl || "") ? imageUrl : null;
   const isPhone = /android|iphone|ipad|ipod/i.test(userAgent);
   const isApple = /iphone|ipad|ipod/i.test(userAgent);
@@ -51,6 +60,6 @@ ${image ? `<img src="${escapeHtml(image)}" alt="">` : ""}
 <p class="text">${escapeHtml(description)}</p>
 <a class="button" href="${escapeHtml(primary.href)}">${escapeHtml(primary.label)}</a>
 ${isPhone && !isApple ? `<a class="more" href="${escapeHtml(PLAY_STORE_URL)}">Don't have the app? Get it on Google Play</a>` : `<a class="more" href="${WEBSITE_URL}">Visit mealji.in</a>`}
-</div></main></body>
+</div></main>${autoOpen && /android/i.test(userAgent) ? `<script>${AUTO_OPEN}</script>` : ""}</body>
 </html>`;
 }
