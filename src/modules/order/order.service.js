@@ -30,6 +30,7 @@ import { Order } from "./order.model.js";
 import { ACTIVE_STATUSES, STATUS_LABELS, allowedFor, customerCanCancel, kitchenActions } from "./order.states.js";
 import { partnerRunsDelivery, riderCallable } from "../delivery/delivery.service.js";
 import { riderCard, trackingFields } from "../delivery/rider.view.js";
+import { isDemo } from "../../common/demoMode.js";
 
 // ------------------------------------------------------------------ views
 
@@ -292,7 +293,8 @@ function broadcast(order, previous = null) {
     publish(`user:${order.user}`, "order:status", { orderId, status: order.status, at });
   }
   const kitchenEvent = !previous && order.status === "placed" ? "kitchen:order_new" : "kitchen:order_updated";
-  if (order.status !== "payment_pending" && order.status !== "payment_failed") {
+  // Review-account demo orders never reach the kitchen desk.
+  if (order.status !== "payment_pending" && order.status !== "payment_failed" && !order.isDemo) {
     publish(`kitchen:${order.kitchen}`, kitchenEvent, realtimeSummary(order));
   }
   publish("admin:ops", "kitchen:order_updated", { ...realtimeSummary(order), kitchenId: String(order.kitchen) });
@@ -405,6 +407,7 @@ async function placeOrderLocked(userId, input, { platform = null, user: signedIn
       isFirstOrder: previousOrders === 0,
       source: platform ? "admin" : "app",
       platform: input.platform || null,
+      isDemo: isDemo(),
     }], session ? { session } : {});
     if (created.couponCode) {
       const coupon = await Coupon.findOne({ code: created.couponCode }).session(session || null).lean();
@@ -906,7 +909,7 @@ export async function refundIfPaid(order, { reason, actor, automatic = false }) 
 // ------------------------------------------------------------------ kitchen desk
 
 export async function listKitchenOrders(kitchenId, { scope = "active", date = null, page = 1, limit = 50 }) {
-  const filter = { kitchen: kitchenId };
+  const filter = { kitchen: kitchenId, isDemo: { $ne: true } };
   if (scope === "active") filter.status = { $in: ACTIVE_STATUSES };
   else if (scope === "new") filter.status = "placed";
   else {
@@ -924,7 +927,7 @@ export async function listKitchenOrders(kitchenId, { scope = "active", date = nu
 export async function kitchenSummary(kitchenId) {
   const start = istDateTime(istDateKey(), "00:00");
   const [row] = await Order.aggregate([
-    { $match: { kitchen: new mongoose.Types.ObjectId(String(kitchenId)), createdAt: { $gte: start }, status: { $nin: ["payment_pending", "payment_failed"] } } },
+    { $match: { kitchen: new mongoose.Types.ObjectId(String(kitchenId)), createdAt: { $gte: start }, status: { $nin: ["payment_pending", "payment_failed"] }, isDemo: { $ne: true } } },
     {
       $group: {
         _id: null,
@@ -1055,7 +1058,8 @@ export async function orderWatchdog() {
     await transition(order._id, "cancelled", { actor: "system", reason: "Payment was not completed", cancelledBy: "system" }).catch(() => {});
     changed += 1;
   }
-  const waiting = await Order.find({ status: "placed", placedAt: { $ne: null } }).limit(500).lean();
+  // Demo orders are moved along by the demo order runner, not the kitchen.
+  const waiting = await Order.find({ status: "placed", placedAt: { $ne: null }, isDemo: { $ne: true } }).limit(500).lean();
   for (const order of waiting) {
     const policy = (await resolveSetting("order_policy", { kitchenId: order.kitchen })).values;
     const waitedMin = (now - new Date(order.placedAt)) / 60_000;

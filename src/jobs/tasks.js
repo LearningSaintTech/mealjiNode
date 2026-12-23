@@ -80,6 +80,7 @@ export const SCHEDULED_TASKS = [
   { name: "payment-apply-retry", every: 5 * 60_000, description: "Finishes captured payments whose order or plan was not updated", run: lazy("../modules/payment/payment.service.js", "retryUnappliedPayments") },
   { name: "payment-reconciliation", pattern: "0 3 * * *", description: "Compares captured payments with the gateway", run: lazy("../modules/payment/payment.service.js", "reconcilePayments") },
   { name: "report-schedules", every: 5 * 60_000, description: "Emails scheduled report exports", run: lazy("../modules/report/report.service.js", "runDueSchedules") },
+  { name: "review-demo-orders", every: 60_000, description: "Moves the store review account's demo orders and plan meals through tracking (never cooked or delivered)", run: lazy("../modules/order/demoOrders.js", "runDemoOrders") },
   { name: "account-purge", pattern: "30 2 * * *", description: "Anonymises accounts closed more than 30 days ago", run: purgeDeletedAccounts },
   { name: "subscription-daily", pattern: "5 0 * * *", description: "Renewals, reminders, pauses, resumes, cancellations and plan changes", run: lazy("../modules/subscription/subscription.jobs.js", "dailySubscriptionRun") },
   { name: "subscription-billing", every: 15 * 60_000, description: "Charges due renewals and sends payment links", run: lazy("../modules/subscription/subscription.jobs.js", "billingRun") },

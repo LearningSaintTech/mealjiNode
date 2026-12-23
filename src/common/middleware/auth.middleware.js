@@ -3,6 +3,7 @@ import { isAccessDenied } from "../../infrastructure/accessTokenDenylist.service
 import { verifyAccessToken } from "../../infrastructure/token.service.js";
 import { userRepository } from "../../modules/user/user.repository.js";
 import { isSuspended, tokenRevoked } from "../../modules/user/user.status.js";
+import { enterDemoIfReview } from "../demoMode.js";
 
 export async function authMiddleware(req, res, next) {
   try {
@@ -42,6 +43,8 @@ export async function authMiddleware(req, res, next) {
       token,
       user,
     };
+    // The store review account runs in demo mode (see common/demoMode.js).
+    enterDemoIfReview(user);
     next();
   } catch (err) {
     next(err);
@@ -96,6 +99,8 @@ export async function optionalAuth(req, res, next) {
       token,
       user,
     };
+    // The store review account runs in demo mode (see common/demoMode.js).
+    enterDemoIfReview(user);
     next();
   } catch (err) {
     next(err);

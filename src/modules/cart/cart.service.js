@@ -82,7 +82,7 @@ export async function cartEtaMinutes(userId, cart, kitchen) {
 export async function deliverySlots(kitchen, now = new Date(), { etaMinutes = null } = {}) {
   const app = (await resolveSetting("app")).values;
   // Checkout's two rows: “Standard Delivery · 31 min (Today)” and “Schedule for later · Choose date & time”.
-  const options = [{ type: "asap", label: "Standard Delivery", sub: `${etaMinutes ? `${etaMinutes} min` : app.deliveryPromiseLabel} (Today)`, icon: "bike", available: Boolean(kitchen && isOpenAt(kitchen, now) && kitchen.acceptingOrders) }];
+  const options = [{ type: "asap", label: "Standard Delivery", sub: `${etaMinutes ? `${etaMinutes} min` : app.deliveryPromiseLabel} (Today)`, icon: "bike", available: Boolean(kitchen && orderingState(kitchen, now).canOrder) }];
   const scheduled = [];
   if (kitchen && app.featureScheduledDelivery) {
     for (const offset of [0, 1]) {

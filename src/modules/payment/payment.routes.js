@@ -12,6 +12,8 @@ import { gatewayName, signTestWebhook, simulateTestPayment, verifyPaymentSignatu
 import { recordAudit } from "../audit/audit.service.js";
 import { Order } from "../order/order.model.js";
 import { Payment } from "./payment.model.js";
+import { User } from "../user/user.model.js";
+import { isDemo, isReviewUser, runDemoIf } from "../../common/demoMode.js";
 import * as payments from "./payment.service.js";
 
 // Customer: verify after checkout, or report a failed/closed checkout.
@@ -209,21 +211,24 @@ paymentRouter.post(
   body("outcome").optional().isIn(["success", "failure"]),
   validate,
   asyncHandler(async (req, res) => {
-    if (gatewayName() !== "test" || env.isProd) throw new AppError(404, "Not found");
+    // Development, or the store review account's sandbox payments in production.
+    if (gatewayName() !== "test" || (env.isProd && !isDemo())) throw new AppError(404, "Not found");
     const payment = await Payment.findOne({ gatewayOrderId: req.body.gatewayOrderId, user: req.auth.userId });
-    if (!payment) throw new AppError(404, "Payment not found");
+    if (!payment || payment.gateway !== "test") throw new AppError(404, "Payment not found");
     if (req.body.outcome === "failure") return ok(res, await payments.reportFailureFromApp(req.auth.userId, { gatewayOrderId: payment.gatewayOrderId, reason: "Declined (test)" }), "Test payment failed.");
     const signed = simulateTestPayment(payment.gatewayOrderId);
     return ok(res, { ...signed, verified: await payments.verifyFromApp(req.auth.userId, signed) }, "Test payment completed.");
   }),
 );
 paymentRouter.get("/test/links/:id", param("id").isString(), validate, asyncHandler(async (req, res) => {
-  if (gatewayName() !== "test" || env.isProd) throw new AppError(404, "Not found");
   const payment = await Payment.findOne({ gatewayLinkId: req.params.id });
+  // Development, or a sandbox link of the store review account in production.
+  const reviewLink = payment?.gateway === "test" && isReviewUser(await User.findById(payment.user).select("phoneNumber").lean());
+  if (env.isProd ? !reviewLink : gatewayName() !== "test") throw new AppError(404, "Not found");
   if (!payment) throw new AppError(404, "Payment link not found");
   // Simulates paying the hosted link (as the payment_link.paid webhook would).
   const { onSubscriptionWebhook } = await import("../subscription/subscription.service.js");
-  await onSubscriptionWebhook({ event: "payment_link.paid", payload: { payment_link: { entity: { id: req.params.id } }, payment: { entity: { id: `pay_test_link_${Date.now()}`, method: "upi" } } } });
+  await runDemoIf(reviewLink, () => onSubscriptionWebhook({ event: "payment_link.paid", payload: { payment_link: { entity: { id: req.params.id } }, payment: { entity: { id: `pay_test_link_${Date.now()}`, method: "upi" } } } }));
   res.type("html").send("<!doctype html><title>MealJi test payment</title><p style=\"font-family:sans-serif\">Test payment received. You can close this page.</p>");
 }));
 

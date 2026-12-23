@@ -6,6 +6,26 @@ import { estimateEtaMinutes } from "../pricing/pricing.engine.js";
 import { resolveSetting } from "../settings/settings.service.js";
 import { Kitchen } from "../kitchen/kitchen.model.js";
 import { DemandLog } from "./demandLog.model.js";
+import { isDemo } from "../../common/demoMode.js";
+
+/** The review account's kitchen: from its demo address, else the default active kitchen. */
+async function demoKitchen(userId) {
+  const { Address } = await import("../address/address.model.js");
+  const addresses = await Address.find({ user: userId, deletedAt: null }).sort({ isDefault: -1, updatedAt: -1 }).lean();
+  for (const address of addresses) {
+    const match = await kitchenForPoint(address.latitude, address.longitude);
+    if (match) return { ...match, point: { latitude: address.latitude, longitude: address.longitude } };
+  }
+  const kitchen = await kitchenRepository.findDefaultActive();
+  if (!kitchen) throw new AppError(409, "We don't deliver to your location yet", [{ field: "location", message: "NOT_SERVICEABLE" }]);
+  return { kitchen, distanceKm: null, point: kitchen.latitude != null ? { latitude: kitchen.latitude, longitude: kitchen.longitude } : null };
+}
+
+/** Where the review account is treated as being (its demo address), or null. */
+export async function demoPoint(userId) {
+  if (!isDemo() || !userId) return null;
+  return (await demoKitchen(userId)).point;
+}
 
 const roundKm = (km) => Math.round(km * 100) / 100;
 
@@ -156,6 +176,9 @@ export async function serviceabilityForPincode(pincode, { userId = null, geocode
  * default address. Throws 409 NOT_SERVICEABLE when nothing covers them.
  */
 export async function resolveCustomerKitchen({ kitchenId = null, latitude = null, longitude = null, userId = null, user = null, allowDefault = false }) {
+  // The store review account browses from abroad: its saved demo address picks the
+  // kitchen, never the phone's location (see common/demoMode.js).
+  if (isDemo() && userId) return demoKitchen(userId);
   if (kitchenId) {
     const kitchen = await kitchenRepository.findActiveById(kitchenId);
     if (!kitchen || kitchen.status !== "active") throw new AppError(404, "Kitchen not found");

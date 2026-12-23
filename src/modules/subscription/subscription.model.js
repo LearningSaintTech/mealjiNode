@@ -97,6 +97,8 @@ const subscriptionSchema = new mongoose.Schema(
   {
     user: { type: ObjectId, ref: "User", required: true },
     plan: { type: ObjectId, ref: "SubscriptionPlan", required: true },
+    // Bought by the store review account in the sandbox (common/demoMode.js): its meals never reach the kitchen or a rider.
+    isDemo: { type: Boolean, default: false },
     planSnapshot: { type: Mixed, required: true },
     kitchen: { type: ObjectId, ref: "Kitchen", required: true },
     address: { type: Mixed, required: true },
@@ -145,6 +147,7 @@ const mealSelectionSchema = new mongoose.Schema(
   {
     subscription: { type: ObjectId, ref: "Subscription", required: true },
     user: { type: ObjectId, ref: "User", required: true },
+    isDemo: { type: Boolean, default: false },
     kitchen: { type: ObjectId, ref: "Kitchen", required: true },
     date: { type: String, required: true },
     slot: { type: String, enum: SLOT_KEYS, required: true },

@@ -170,7 +170,7 @@ export async function ensureMeal(sub, slot, dateKey) {
   const existing = await MealSelection.findOne({ subscription: sub._id, date: dateKey, slot: slot.key });
   if (existing) return existing;
   try {
-    return await MealSelection.create({ subscription: sub._id, user: sub.user, kitchen: sub.kitchen, date: dateKey, slot: slot.key, cutoffAt: cutoffAt(slot, dateKey), address: sub.address, timeline: [{ status: "open", at: new Date() }] });
+    return await MealSelection.create({ subscription: sub._id, user: sub.user, isDemo: Boolean(sub.isDemo), kitchen: sub.kitchen, date: dateKey, slot: slot.key, cutoffAt: cutoffAt(slot, dateKey), address: sub.address, timeline: [{ status: "open", at: new Date() }] });
   } catch (err) {
     if (err?.code === 11000) return MealSelection.findOne({ subscription: sub._id, date: dateKey, slot: slot.key });
     throw err;
@@ -202,7 +202,7 @@ async function buildDays(sub, slots, dates) {
   const have = new Set(stored.map((meal) => key(meal.date, meal.slot)));
   const now = new Date();
   // Only meals that can still be chosen get a row here; past ones are handled by the cutoff job.
-  const missing = dates.flatMap((date) => slots.filter((slot) => !have.has(key(date, slot.key)) && slotServes(sub, slot, date) && cutoffAt(slot, date) > now).map((slot) => ({ subscription: sub._id, user: sub.user, kitchen: sub.kitchen, date, slot: slot.key, cutoffAt: cutoffAt(slot, date), address: sub.address, timeline: [{ status: "open", at: new Date() }] })));
+  const missing = dates.flatMap((date) => slots.filter((slot) => !have.has(key(date, slot.key)) && slotServes(sub, slot, date) && cutoffAt(slot, date) > now).map((slot) => ({ subscription: sub._id, user: sub.user, isDemo: Boolean(sub.isDemo), kitchen: sub.kitchen, date, slot: slot.key, cutoffAt: cutoffAt(slot, date), address: sub.address, timeline: [{ status: "open", at: new Date() }] })));
   if (missing.length) {
     // A parallel request may have created some of them: duplicates are skipped.
     await MealSelection.insertMany(missing, { ordered: false }).catch((err) => {
@@ -531,7 +531,7 @@ export async function kitchenMealAction(kitchenId, mealId, action, { fromPartner
 export async function kitchenBulkDispatch(kitchenId, { date, slot }) {
   const { mealDropProviderFor } = await import("../delivery/delivery.service.js");
   const mealDropProvider = await mealDropProviderFor(kitchenId);
-  const meals = await MealSelection.find({ kitchen: kitchenId, date, slot, status: "locked" }).select("_id deliveryJob").lean();
+  const meals = await MealSelection.find({ kitchen: kitchenId, date, slot, status: "locked", isDemo: { $ne: true } }).select("_id deliveryJob").lean();
   let dispatched = 0;
   let skipped = 0;
   for (const meal of meals) {

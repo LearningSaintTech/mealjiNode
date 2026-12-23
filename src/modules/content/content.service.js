@@ -9,6 +9,7 @@ import { normalizeCity } from "../settings/settings.resolver.js";
 import { assertOwnFileUrl } from "../upload/upload.service.js";
 import { Banner, BANNER_PLACEMENTS, HomeSection, HomeTheme, OnboardingSlide, SECTION_TYPES, SLIDE_LAYOUTS } from "./content.model.js";
 import { pickTheme, toHeaderTheme } from "./theme.service.js";
+import { isDemo } from "../../common/demoMode.js";
 
 const CACHE_KEY = "content:shared";
 const CACHE_TTL = 120;
@@ -383,7 +384,8 @@ export async function homeFor(user, { latitude = null, longitude = null, veg = n
   const catalog = await import("../catalog/catalog.service.js");
   const shared = await sharedContent();
   const userId = user ? String(user._id) : null;
-  const hasPoint = latitude != null && longitude != null;
+  // The review account always sees its demo address (common/demoMode.js), wherever the phone is.
+  const hasPoint = !isDemo() && latitude != null && longitude != null;
   const vegOnly = veg == null ? Boolean(user?.preferences?.vegOnly) : veg === true || veg === "true";
 
   let serving = null;

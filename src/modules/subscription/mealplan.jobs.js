@@ -18,7 +18,7 @@ const once = async (key, ttlSec) => {
 
 const MEMBER_STATUSES = ["active", "pause_scheduled", "cancel_scheduled"];
 // Only what deciding "is a meal due" and creating its row need.
-const MEMBER_FIELDS = "_id user kitchen status startDate validTill currentPeriodStart currentPeriodEnd pause address planSnapshot.activeDays planSnapshot.slots";
+const MEMBER_FIELDS = "_id user isDemo kitchen status startDate validTill currentPeriodStart currentPeriodEnd pause address planSnapshot.activeDays planSnapshot.slots";
 
 /** Members of a kitchen whose plan includes this slot, as light read-only rows. */
 function membersFor(slot) {
@@ -35,7 +35,7 @@ async function ensureRows(slot, date) {
   const cutoff = cutoffAt(slot, date);
   const rows = members
     .filter((sub) => !have.has(String(sub._id)) && slotServes(sub, slot, date, null))
-    .map((sub) => ({ subscription: sub._id, user: sub.user, kitchen: sub.kitchen, date, slot: slot.key, cutoffAt: cutoff, address: sub.address, timeline: [{ status: "open", at: new Date() }] }));
+    .map((sub) => ({ subscription: sub._id, user: sub.user, isDemo: Boolean(sub.isDemo), kitchen: sub.kitchen, date, slot: slot.key, cutoffAt: cutoff, address: sub.address, timeline: [{ status: "open", at: new Date() }] }));
   if (rows.length) {
     await MealSelection.insertMany(rows, { ordered: false }).catch((err) => {
       if (!(err?.code === 11000 || err?.writeErrors?.every((item) => item.code === 11000 || item.err?.code === 11000))) throw err;

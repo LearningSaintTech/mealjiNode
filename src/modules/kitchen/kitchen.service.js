@@ -236,8 +236,12 @@ export async function setAcceptingOrders(userId, acceptingOrders) {
 }
 
 export async function serviceabilityForUser(userId, point) {
-  let latitude = point?.latitude;
-  let longitude = point?.longitude;
+  // Lazy import: serviceability depends on settings, which depends on kitchens.
+  const { serviceabilityAt, demoPoint } = await import("../serviceability/serviceability.service.js");
+  // The review account is checked at its demo address, not where the phone is.
+  const demo = await demoPoint(userId);
+  let latitude = demo ? demo.latitude : point?.latitude;
+  let longitude = demo ? demo.longitude : point?.longitude;
   if (latitude == null || longitude == null) {
     const user = await userRepository.findById(userId);
     latitude = user?.currentLocation?.latitude;
@@ -246,8 +250,6 @@ export async function serviceabilityForUser(userId, point) {
   if (latitude == null || longitude == null) {
     throw new AppError(400, "Set your current location before checking service.");
   }
-  // Lazy import: serviceability depends on settings, which depends on kitchens.
-  const { serviceabilityAt } = await import("../serviceability/serviceability.service.js");
   return serviceabilityAt({ latitude: Number(latitude), longitude: Number(longitude), userId });
 }
 

@@ -3,6 +3,7 @@ import axios from "axios";
 import { AppError } from "../../common/errors/AppError.js";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
+import { isDemo } from "../../common/demoMode.js";
 
 /**
  * Payment gateway adapter. "razorpay" talks to Razorpay's REST API; "test" is a
@@ -40,11 +41,16 @@ async function rzp(method, url, data) {
 }
 
 const testId = (prefix) => `${prefix}_test_${crypto.randomBytes(7).toString("hex")}`;
+// A sandbox id (order_test_…, pay_test_…, sub_test_…) always stays in the sandbox,
+// even when a background job (no demo request) touches a review-account payment or plan.
+const isTestId = (id) => typeof id === "string" && id.includes("_test_");
+const onRazorpay = (id) => gatewayName() === "razorpay" && !isTestId(id);
 
-export const gatewayName = () => (env.paymentGateway || (env.razorpayKeyId && env.razorpayKeySecret ? "razorpay" : "test"));
+// The store review account always pays through the sandbox (common/demoMode.js).
+export const gatewayName = () => (isDemo() ? "test" : env.paymentGateway || (env.razorpayKeyId && env.razorpayKeySecret ? "razorpay" : "test"));
 
 export function assertGatewayAllowed() {
-  if (gatewayName() === "test" && env.isProd) throw new AppError(503, "Payments are not configured");
+  if (gatewayName() === "test" && env.isProd && !isDemo()) throw new AppError(503, "Payments are not configured");
 }
 
 /** Creates a gateway order the app opens checkout with. */
@@ -58,8 +64,9 @@ export async function createGatewayOrder({ amountPaise, receipt, notes = {} }) {
 }
 
 /** Checks the checkout signature the app sends back after paying. */
-export function verifyPaymentSignature({ gatewayOrderId, gatewayPaymentId, signature }) {
-  const secret = gatewayName() === "razorpay" ? env.razorpayKeySecret : TEST_SECRET;
+export function verifyPaymentSignature({ gatewayOrderId, gatewayPaymentId, signature, gateway = null }) {
+  // The payment's own gateway decides (a sandbox payment is never checked against Razorpay).
+  const secret = (gateway || gatewayName()) === "razorpay" ? env.razorpayKeySecret : TEST_SECRET;
   return safeEqual(hmacHex(secret, `${gatewayOrderId}|${gatewayPaymentId}`), signature);
 }
 
@@ -71,7 +78,7 @@ export function simulateTestPayment(gatewayOrderId) {
 }
 
 export async function refundPayment({ gatewayPaymentId, amountPaise, notes = {} }) {
-  if (gatewayName() === "razorpay") {
+  if (onRazorpay(gatewayPaymentId)) {
     const refund = await rzp("post", `/payments/${gatewayPaymentId}/refund`, { amount: amountPaise, speed: "normal", notes });
     return { gatewayRefundId: refund.id, status: refund.status === "processed" ? "processed" : "processing" };
   }
@@ -80,7 +87,7 @@ export async function refundPayment({ gatewayPaymentId, amountPaise, notes = {} 
 
 /** A refund already made for this payment with our refund id in its notes (or null). */
 export async function findRefund(gatewayPaymentId, refundId) {
-  if (gatewayName() !== "razorpay") return null;
+  if (!onRazorpay(gatewayPaymentId)) return null;
   const list = await rzp("get", `/payments/${gatewayPaymentId}/refunds?count=100`);
   const hit = (list?.items || []).find((item) => item?.notes?.refundId === String(refundId));
   return hit ? { gatewayRefundId: hit.id, status: hit.status === "processed" ? "processed" : "processing" } : null;
@@ -101,7 +108,7 @@ export async function createGatewayCustomer({ name, email, contact }) {
 }
 
 export async function fetchPayment(gatewayPaymentId) {
-  if (gatewayName() === "razorpay") return rzp("get", `/payments/${gatewayPaymentId}`);
+  if (onRazorpay(gatewayPaymentId)) return rzp("get", `/payments/${gatewayPaymentId}`);
   return { id: gatewayPaymentId, status: "captured", method: "upi" };
 }
 
@@ -141,30 +148,30 @@ export async function createGatewaySubscription({ planAmountPaise, intervalDays,
 }
 
 export async function cancelGatewaySubscription(gatewaySubscriptionId) {
-  if (gatewayName() === "razorpay") return rzp("post", `/subscriptions/${gatewaySubscriptionId}/cancel`, { cancel_at_cycle_end: 1 });
+  if (onRazorpay(gatewaySubscriptionId)) return rzp("post", `/subscriptions/${gatewaySubscriptionId}/cancel`, { cancel_at_cycle_end: 1 });
   return { id: gatewaySubscriptionId, status: "cancelled" };
 }
 
 /** Closes a payment link so it can no longer be paid (cycle already paid, plan ended, price changed). */
 export async function cancelPaymentLink(gatewayLinkId) {
-  if (gatewayName() === "razorpay") return rzp("post", `/payment_links/${gatewayLinkId}/cancel`, {});
+  if (onRazorpay(gatewayLinkId)) return rzp("post", `/payment_links/${gatewayLinkId}/cancel`, {});
   return { id: gatewayLinkId, status: "cancelled" };
 }
 
 /** Stops autopay charges while a plan is paused (the paid cycle is not affected). */
 export async function pauseGatewaySubscription(gatewaySubscriptionId) {
-  if (gatewayName() === "razorpay") return rzp("post", `/subscriptions/${gatewaySubscriptionId}/pause`, { pause_at: "now" });
+  if (onRazorpay(gatewaySubscriptionId)) return rzp("post", `/subscriptions/${gatewaySubscriptionId}/pause`, { pause_at: "now" });
   return { id: gatewaySubscriptionId, status: "paused" };
 }
 
 export async function resumeGatewaySubscription(gatewaySubscriptionId) {
-  if (gatewayName() === "razorpay") return rzp("post", `/subscriptions/${gatewaySubscriptionId}/resume`, { resume_at: "now" });
+  if (onRazorpay(gatewaySubscriptionId)) return rzp("post", `/subscriptions/${gatewaySubscriptionId}/resume`, { resume_at: "now" });
   return { id: gatewaySubscriptionId, status: "active" };
 }
 
 /** Changes the autopay amount from the next cycle (plan change). */
 export async function updateGatewaySubscriptionAmount(gatewaySubscriptionId, { planAmountPaise, intervalDays, planName }) {
-  if (gatewayName() === "razorpay") {
+  if (onRazorpay(gatewaySubscriptionId)) {
     const period = intervalDays % 30 === 0 ? "monthly" : intervalDays % 7 === 0 ? "weekly" : "daily";
     const interval = period === "monthly" ? intervalDays / 30 : period === "weekly" ? intervalDays / 7 : intervalDays;
     const plan = await rzp("post", "/plans", { period, interval, item: { name: planName || "MealJi Plus", amount: planAmountPaise, currency: "INR" } });

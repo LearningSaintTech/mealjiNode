@@ -124,7 +124,8 @@ export async function menuFor(kitchenId, slot, dateKey) {
 
 /** What to cook and where it goes, for a kitchen, date and (optionally) slot. */
 export async function productionSheet(kitchenId, { date = istDateKey(), slot = null } = {}) {
-  const filter = { kitchen: objectId(kitchenId, "kitchen ID"), date, status: { $in: ["selected", "locked", "out_for_delivery", "delivered"] } };
+  // Review-account demo meals are never cooked (common/demoMode.js).
+  const filter = { kitchen: objectId(kitchenId, "kitchen ID"), date, status: { $in: ["selected", "locked", "out_for_delivery", "delivered"] }, isDemo: { $ne: true } };
   if (slot) filter.slot = slot;
   const meals = await MealSelection.find(filter).populate("user", "name phoneNumber").lean();
   const bySlot = {};
@@ -146,8 +147,8 @@ export async function productionSheet(kitchenId, { date = istDateKey(), slot = n
     });
   }
   const [shifted, skipped] = await Promise.all([
-    MealSelection.countDocuments({ kitchen: filter.kitchen, date, status: "shifted", ...(slot ? { slot } : {}) }),
-    MealSelection.countDocuments({ kitchen: filter.kitchen, date, status: "skipped", ...(slot ? { slot } : {}) }),
+    MealSelection.countDocuments({ kitchen: filter.kitchen, date, status: "shifted", isDemo: { $ne: true }, ...(slot ? { slot } : {}) }),
+    MealSelection.countDocuments({ kitchen: filter.kitchen, date, status: "skipped", isDemo: { $ne: true }, ...(slot ? { slot } : {}) }),
   ]);
   return {
     date,

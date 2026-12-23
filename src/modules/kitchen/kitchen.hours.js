@@ -1,4 +1,5 @@
 import { addIstDays, istDateKey, istDateTime, istParts, parseHhmm } from "../../common/time.js";
+import { isDemo } from "../../common/demoMode.js";
 
 // Pure opening-hours rules (IST), shared by serviceability, cart and ordering.
 
@@ -59,7 +60,8 @@ export function nextOpening(kitchen, date = new Date()) {
 /** Live order state: can a customer order from this kitchen right now? */
 export function orderingState(kitchen, date = new Date()) {
   if (!kitchen || kitchen.status !== "active") return { canOrder: false, reason: "kitchen_unavailable", message: "This kitchen is not taking orders" };
-  if (!isOpenAt(kitchen, date)) {
+  // The store review account is in another time zone: its demo orders are taken at any hour.
+  if (!isOpenAt(kitchen, date) && !isDemo()) {
     const next = nextOpening(kitchen, date);
     return { canOrder: false, reason: "closed", message: "The kitchen is closed right now", opensAt: next };
   }

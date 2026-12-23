@@ -16,6 +16,7 @@ import { User } from "../user/user.model.js";
 import { cycleUnit, planSnapshot, plansForKitchen, toPlan } from "./plan.service.js";
 import { Subscription, SubscriptionPlan } from "./subscription.model.js";
 import { daysBetween, pauseDates } from "./subscription.rules.js";
+import { isDemo, runDemoIf } from "../../common/demoMode.js";
 
 const LIVE = ["active", "pause_scheduled", "paused", "cancel_scheduled", "past_due"];
 
@@ -232,6 +233,7 @@ async function checkoutLocked(userId, input) {
   const policy = (await resolveSetting("subscription_policy", { kitchenId: match.kitchen._id })).values;
   const sub = await Subscription.create({
     user: userId,
+    isDemo: isDemo(),
     plan: plan._id,
     planSnapshot: planSnapshot(plan),
     kitchen: match.kitchen._id,
@@ -369,11 +371,12 @@ async function applyCaptureLocked(sub, payment) {
     if (sub.billingMethod === "autopay") {
       try {
         const user = await User.findById(sub.user).lean();
-        const mandate = await createGatewaySubscription({ planAmountPaise: sub.renewalPricePaise, intervalDays: plan.cycleDays, notes: { subscriptionId: String(sub._id), planName: plan.name }, customer: { phone: user?.phoneNumber } });
+        const mandate = await runDemoIf(sub.isDemo, () => createGatewaySubscription({ planAmountPaise: sub.renewalPricePaise, intervalDays: plan.cycleDays, notes: { subscriptionId: String(sub._id), planName: plan.name }, customer: { phone: user?.phoneNumber } }));
         sub.gatewaySubscriptionId = mandate.gatewaySubscriptionId;
-        sub.mandateStatus = mandate.status;
+        // A sandbox (review account) mandate counts as approved: there is no bank page to approve it on.
+        sub.mandateStatus = sub.isDemo ? "active" : mandate.status;
         // The customer approves the mandate here (Plan confirmed shows it until approved).
-        sub.mandateUrl = mandate.shortUrl || null;
+        sub.mandateUrl = sub.isDemo ? null : mandate.shortUrl || null;
       } catch (err) {
         logger.warn({ err: err.message }, "Autopay mandate could not be created; falling back to payment links");
         sub.billingMethod = "link";
@@ -546,15 +549,15 @@ export async function sendPaymentLink(sub, { reason = "cycle" } = {}) {
   const amountPaise = nextCyclePricePaise(sub);
   if (!sub.paymentLink?.linkId || sub.paymentLink.cycle !== cycle) {
     const user = await User.findById(sub.user).lean();
-    const link = await createPaymentLink({
+    const link = await runDemoIf(sub.isDemo, async () => createPaymentLink({
       amountPaise,
       description: `MealJi Plus ${sub.planSnapshot.name} – cycle ${cycle}`,
       reference: `SUB-${String(sub._id).slice(-8)}-${cycle}`,
       customer: { name: user?.name, phone: user?.phoneNumber, email: user?.email || null },
       expireBy: istDateTime(addIstDays(sub.nextBillingDate || istDateKey(), (await policyFor(sub)).graceDays), "23:59"),
       notes: { subscriptionId: String(sub._id), cycle },
-    });
-    await Payment.create({ user: sub.user, refType: "subscription", refId: sub._id, kitchen: sub.kitchen, amountPaise, method: "link", gateway: gatewayName(), gatewayLinkId: link.gatewayLinkId, cycle });
+    }));
+    await Payment.create({ user: sub.user, refType: "subscription", refId: sub._id, kitchen: sub.kitchen, amountPaise, method: "link", gateway: sub.isDemo ? "test" : gatewayName(), gatewayLinkId: link.gatewayLinkId, cycle });
     sub.paymentLink = { url: link.shortUrl, linkId: link.gatewayLinkId, amountPaise, cycle, sentAt: new Date() };
     log(sub, "payment_link_created", reason);
     await sub.save();
@@ -994,10 +997,10 @@ export function switchBillingMethod(userId, billingMethod, by = "customer") {
     if (billingMethod === "autopay" && sub.status === "past_due") throw new AppError(409, "Pay the due bill first, then turn on autopay");
     if (billingMethod === "autopay") {
       const user = await User.findById(sub.user).lean();
-      const mandate = await createGatewaySubscription({ planAmountPaise: nextCyclePricePaise(sub), intervalDays: sub.planSnapshot.cycleDays, notes: { subscriptionId: String(sub._id), planName: sub.scheduledChange?.planName || sub.planSnapshot.name }, customer: { phone: user?.phoneNumber } });
+      const mandate = await runDemoIf(sub.isDemo, () => createGatewaySubscription({ planAmountPaise: nextCyclePricePaise(sub), intervalDays: sub.planSnapshot.cycleDays, notes: { subscriptionId: String(sub._id), planName: sub.scheduledChange?.planName || sub.planSnapshot.name }, customer: { phone: user?.phoneNumber } }));
       sub.gatewaySubscriptionId = mandate.gatewaySubscriptionId;
-      sub.mandateStatus = mandate.status;
-      sub.mandateUrl = mandate.shortUrl || null;
+      sub.mandateStatus = sub.isDemo ? "active" : mandate.status;
+      sub.mandateUrl = sub.isDemo ? null : mandate.shortUrl || null;
       sub.billingMethod = "autopay";
       // A paused plan: the new mandate waits too.
       if (["pause_scheduled", "paused"].includes(sub.status)) await setMandatePaused(sub, true);

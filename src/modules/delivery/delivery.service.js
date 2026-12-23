@@ -204,6 +204,8 @@ async function supersede(existing, by) {
 export async function bookForOrder(orderId, { by = "system", provider = null } = {}) {
   const order = await Order.findById(orderId);
   if (!order) throw new AppError(404, "Order not found");
+  // A review-account demo order is never handed to a rider (common/demoMode.js).
+  if (order.isDemo) throw new AppError(409, "Demo orders are not delivered");
   if (order.deliveryMode === "pickup") throw new AppError(409, "Pickup orders are not delivered");
   if (CLOSED.includes(order.status)) throw new AppError(409, "This order is closed");
   const existing = order.deliveryJob ? await DeliveryJob.findById(order.deliveryJob) : null;
@@ -253,6 +255,7 @@ export async function bookForMeal(mealId, { by = "system", provider = null } = {
   const { MealSelection } = await import("../subscription/subscription.model.js");
   const meal = await MealSelection.findById(mealId);
   if (!meal) throw new AppError(404, "Meal not found");
+  if (meal.isDemo) throw new AppError(409, "Demo meals are not delivered");
   if (!["selected", "locked"].includes(meal.status)) throw new AppError(409, "Only confirmed meals that have not left the kitchen can be booked");
   const existing = meal.deliveryJob ? await DeliveryJob.findById(meal.deliveryJob) : null;
   if (existing && !["cancelled", "failed"].includes(existing.status)) return existing;
@@ -313,7 +316,7 @@ export async function mealDeliveryRun() {
     if (now < istDateTime(today, slot.dispatchTime).getTime() - settings.mealBookLeadMinutes * 60_000) continue;
     // Too late for this slot (e.g. after a restart): a rider hours late helps nobody.
     if (now > istDateTime(today, slot.windowEnd).getTime()) continue;
-    const meals = await MealSelection.find({ kitchen: slot.kitchen, slot: slot.key, date: today, status: { $in: ["selected", "locked"] }, deliveryJob: null }).select("_id").limit(500).lean();
+    const meals = await MealSelection.find({ kitchen: slot.kitchen, slot: slot.key, date: today, status: { $in: ["selected", "locked"] }, deliveryJob: null, isDemo: { $ne: true } }).select("_id").limit(500).lean();
     await inBatches(meals, async (meal) => {
       const job = await bookForMeal(meal._id);
       if (job && job.status !== "failed") booked += 1;
@@ -628,9 +631,9 @@ export async function onOrderStatus({ orderId, to, kitchenId }) {
   if (!["accepted", "ready"].includes(to)) return;
   const settings = await deliverySettings(kitchenId);
   if (!settings.autoBook) return;
-  const order = await Order.findById(orderId).select("deliveryMode deliveryJob status").lean();
+  const order = await Order.findById(orderId).select("deliveryMode deliveryJob status isDemo").lean();
   // The order may have closed before this queued event ran: nothing to book (not an error to retry).
-  if (!order || order.deliveryMode === "pickup" || CLOSED.includes(order.status)) return;
+  if (!order || order.isDemo || order.deliveryMode === "pickup" || CLOSED.includes(order.status)) return;
   if (to === settings.bookAt || (to === "ready" && !order.deliveryJob)) {
     if (to === "accepted" && settings.bookOffsetMinutes > 0) return; // the delivery watchdog books after the offset
     await bookForOrder(orderId, { by: "system" });
@@ -660,7 +663,7 @@ async function followKitchenStatus(orderId, to) {
 /** Every minute: books jobs whose accept offset has passed, retries failed bookings and replays stuck ones. */
 export async function deliveryWatchdog() {
   let booked = 0;
-  const waiting = await Order.find({ status: { $in: ["accepted", "preparing"] }, deliveryMode: "delivery", deliveryJob: null }).limit(200).lean();
+  const waiting = await Order.find({ status: { $in: ["accepted", "preparing"] }, deliveryMode: "delivery", deliveryJob: null, isDemo: { $ne: true } }).limit(200).lean();
   const due = [];
   for (const order of waiting) {
     const settings = await deliverySettings(order.kitchen);

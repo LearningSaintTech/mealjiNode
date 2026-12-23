@@ -6,6 +6,7 @@ import { Payment } from "../payment/payment.model.js";
 import { Subscription } from "./subscription.model.js";
 import { daysBetween } from "./subscription.rules.js";
 import { applyResume, cancelOpenLinks, dropMandate, emit, log, nextCyclePricePaise, policyFor, sendPaymentLink, syncUser, withSubLock } from "./subscription.service.js";
+import { runDemoIf } from "../../common/demoMode.js";
 
 /** One run of a job at a time, across processes (a slow run is not overlapped by the next). */
 async function exclusive(name, ttlSec, work) {
@@ -122,8 +123,8 @@ async function billOne(sub, today) {
   const paid = await Payment.exists({ refType: "subscription", refId: sub._id, cycle: sub.cycle + 1, status: "captured" });
   if (paid) return acted;
 
-  if (sub.billingMethod === "autopay" && gatewayName() === "test") {
-    // Simulated autopay charge (development). Applied after the lock is released.
+  if (sub.billingMethod === "autopay" && (gatewayName() === "test" || sub.isDemo)) {
+    // Simulated autopay charge (development, or the review account's sandbox plan). Applied after the lock is released.
     return { simulate: { amountPaise } };
   }
   if (sub.billingMethod === "link" && !sub.paymentLink?.url) await sendPaymentLink(sub, { reason: "due" });
@@ -162,7 +163,7 @@ export function billingRun() {
         if (result?.simulate) {
           const sub = await Subscription.findById(_id).lean();
           const payment = await Payment.create({ user: sub.user, refType: "subscription", refId: sub._id, kitchen: sub.kitchen, amountPaise: result.simulate.amountPaise, method: "autopay", gateway: "test", gatewaySubscriptionId: sub.gatewaySubscriptionId, cycle: sub.cycle + 1 });
-          await onPaymentCaptured(payment, { gatewayPaymentId: `pay_test_auto_${Date.now()}`, method: "autopay" });
+          await runDemoIf(Boolean(sub.isDemo), () => onPaymentCaptured(payment, { gatewayPaymentId: `pay_test_auto_${Date.now()}`, method: "autopay" }));
         }
         if (result) actions += 1;
       } catch (err) {

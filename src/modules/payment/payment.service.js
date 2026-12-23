@@ -11,6 +11,7 @@ import { confirmRedemption } from "../coupon/coupon.service.js";
 import { Order } from "../order/order.model.js";
 import { resolveSetting } from "../settings/settings.service.js";
 import { Payment, Refund, WebhookEvent } from "./payment.model.js";
+import { runDemoIf } from "../../common/demoMode.js";
 
 // ------------------------------------------------------------------ capture
 
@@ -196,13 +197,13 @@ export async function onPaymentFailed(payment, reason) {
 export async function verifyFromApp(userId, { gatewayOrderId, gatewayPaymentId, signature }) {
   const payment = await Payment.findOne({ gatewayOrderId, user: userId });
   if (!payment) throw new AppError(404, "Payment not found");
-  if (!verifyPaymentSignature({ gatewayOrderId, gatewayPaymentId, signature })) {
+  if (!verifyPaymentSignature({ gatewayOrderId, gatewayPaymentId, signature, gateway: payment.gateway })) {
     await onPaymentFailed(payment, "Signature mismatch");
     throw new AppError(400, "Payment could not be verified");
   }
   let method = null;
   try {
-    method = (await fetchPayment(gatewayPaymentId))?.method || null;
+    method = (await runDemoIf(payment.gateway === "test", () => fetchPayment(gatewayPaymentId)))?.method || null;
   } catch {
     method = null;
   }
@@ -258,8 +259,9 @@ async function processRefund(refundId) {
   }
   let result;
   try {
-    result = (await findRefund(payment.gatewayPaymentId, refund._id))
-      || await refundPayment({ gatewayPaymentId: payment.gatewayPaymentId, amountPaise: refund.amountPaise, notes: { refundId: String(refund._id) } });
+    // A sandbox (review account) payment is refunded in the sandbox, never at Razorpay.
+    result = await runDemoIf(payment.gateway === "test", async () => (await findRefund(payment.gatewayPaymentId, refund._id))
+      || refundPayment({ gatewayPaymentId: payment.gatewayPaymentId, amountPaise: refund.amountPaise, notes: { refundId: String(refund._id) } }));
   } catch (err) {
     if (err?.uncertain) {
       // No answer from the gateway: it may have refunded. Stay "processing"; the

@@ -119,6 +119,8 @@ const orderSchema = new mongoose.Schema(
     slaAlertedAt: { type: Date, default: null },
     source: { type: String, default: "app" },
     platform: { type: String, default: null },
+    // Placed by the store review account: sandbox-paid, never sent to the kitchen or a rider (common/demoMode.js).
+    isDemo: { type: Boolean, default: false },
   },
   { timestamps: true },
 );
@@ -132,5 +134,20 @@ orderSchema.index({ status: 1, createdAt: -1 });
 orderSchema.index({ status: 1, expiresAt: 1 });
 orderSchema.index({ createdAt: -1 });
 orderSchema.index({ "customer.phone": 1 });
+
+// Review-account demo orders (isDemo) stay out of every kitchen, admin, report and
+// analytics list: a query that does not name a specific order (_id), customer
+// (user) or isDemo itself skips them. The reviewer's own history and tracking,
+// and the demo order runner, still see them.
+const NAMES_DEMO = ["_id", "user", "isDemo"];
+function hideDemo() {
+  const filter = this.getFilter();
+  if (!NAMES_DEMO.some((key) => Object.prototype.hasOwnProperty.call(filter, key))) this.where({ isDemo: { $ne: true } });
+}
+orderSchema.pre(["find", "findOne", "countDocuments", "findOneAndUpdate"], hideDemo);
+orderSchema.pre("aggregate", function hideDemoAggregate() {
+  const first = this.pipeline()[0]?.$match;
+  if (!first || !NAMES_DEMO.some((key) => Object.prototype.hasOwnProperty.call(first, key))) this.pipeline().unshift({ $match: { isDemo: { $ne: true } } });
+});
 
 export const Order = mongoose.model("Order", orderSchema);

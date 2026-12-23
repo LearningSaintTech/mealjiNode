@@ -95,7 +95,7 @@ export async function ensureGatewayCustomer(signedIn) {
 /** Saves the method used for a captured payment (route S09.7, or automatically after paying with “Save”). */
 export async function saveMethodFromPayment(userId, payment, input = {}) {
   let details;
-  if (gatewayName() === "razorpay") {
+  if (payment.gateway === "razorpay" && gatewayName() === "razorpay") {
     const remote = await fetchPayment(payment.gatewayPaymentId);
     if (!remote.token_id) throw new AppError(409, "This payment was not saved for future use");
     details = remote.method === "card"
